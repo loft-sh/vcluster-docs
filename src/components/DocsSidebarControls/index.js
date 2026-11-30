@@ -16,7 +16,7 @@ import styles from './styles.module.css';
 const sections = [
   {label: 'Docs overview', to: '/', id: 'overview', icon: 'home'},
   {label: 'vCluster', to: '/vcluster/', id: 'vcluster'},
-  {label: 'vMetal', to: '/platform/vmetal/overview', id: 'vmetal'},
+  // Archive branch: Platform 4.9 predates the vMetal docs section.
   {label: 'Platform', to: '/platform/', id: 'platform'},
 ];
 
