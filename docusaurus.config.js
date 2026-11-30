@@ -69,7 +69,8 @@ const config = {
     },
   ],
 
-  onBrokenLinks: "throw",
+  noIndex: true,
+  onBrokenLinks: "warn",
 
   // Renaming a heading changes its anchor, and nothing else in CI notices:
   // validate-mdx-links checks link targets, not fragments, and onBrokenLinks
@@ -286,31 +287,13 @@ const config = {
         beforeDefaultRemarkPlugins: [
           [remarkVersionTokens, { siteDir: __dirname }],
         ],
-        lastVersion: "0.38.0",
-        onlyIncludeVersions: ["current", "0.38.0", "0.37.0", "0.36.0", "0.35.0"],
+        lastVersion: "0.35.0",
+        onlyIncludeVersions: ["0.35.0"],
         versions: {
-          current: {
-            label: "main 🚧",
-          },
-          "0.38.0": {
-            label: "v0.38 Stable",
-            banner: "none",
-            badge: true,
-          },
-          "0.37.0": {
-            label: "v0.37 (LTS)",
-            banner: "none",
-            badge: true,
-          },
-          "0.36.0": {
-            label: "v0.36 (EOS)",
-            banner: "none",
-            badge: true,
-          },
           "0.35.0": {
             label: "v0.35 (EOS)",
             banner: "none",
-            badge: true,
+            badge: false,
           },
         },
       },
@@ -328,36 +311,14 @@ const config = {
         beforeDefaultRemarkPlugins: [
           [remarkVersionTokens, { siteDir: __dirname }],
         ],
-        lastVersion: "5.0.0",
-        onlyIncludeVersions: ["current", "5.0.0", "4.12.0", "4.11.0", "4.10.0", "4.9.0"],
+        // Archive branch: pin Platform to 4.10.0, released alongside vCluster 0.35.0.
+        lastVersion: "4.10.0",
+        onlyIncludeVersions: ["4.10.0"],
         versions: {
-          current: {
-            label: "main 🚧",
-          },
-          "5.0.0": {
-            label: "v5.0 Stable",
-            banner: "none",
-            badge: true,
-          },
-          "4.12.0": {
-            label: "v4.12 (LTS)",
-            banner: "none",
-            badge: true,
-          },
-          "4.11.0": {
-            label: "v4.11",
-            banner: "none",
-            badge: true,
-          },
           "4.10.0": {
             label: "v4.10",
             banner: "none",
-            badge: true,
-          },
-          "4.9.0": {
-            label: "v4.9 (EOS)",
-            banner: "none",
-            badge: true,
+            badge: false,
           },
         },
       },
@@ -496,12 +457,12 @@ const config = {
       // Change the id with each release, so readers who closed the previous
       // bar see the new one.
       announcementBar: {
-        id: "vcluster-0-38-platform-5-0-release",
+        id: "vcluster-v0-35-eos",
         content:
-          '<strong>New releases: <a href="/docs/platform/overview/whats-new">vCluster Platform v5.0</a> and <a href="/docs/vcluster/overview/whats-new">vCluster v0.38</a></strong>',
-        backgroundColor: "#050b24",
-        textColor: "#ffffff",
-        isCloseable: true,
+          '⚠️ <strong>This is an archived version of the docs. Go to the <a href="https://www.vcluster.com/docs/vcluster/">latest vCluster docs</a>.</strong>',
+        backgroundColor: "#e8a735",
+        textColor: "#000000",
+        isCloseable: false,
       },
     }
   ),
