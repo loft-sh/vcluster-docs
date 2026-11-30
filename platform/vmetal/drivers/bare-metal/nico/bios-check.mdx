@@ -43,7 +43,7 @@ It assumes the NodeProvider is already connected, as described in [NVIDIA Infra 
 
 A machine is read while nobody outside the platform uses it, including while it waits in a validation cluster.
 The BMC answers while the operating system runs.
-A machine assigned to a Tenant is still read.
+A machine assigned to a tenant is still read.
 A machine that runs an instance, or that's being handed to one, waits until it's free.
 
 A `Matched` or `Mismatched` result doesn't trigger a new read by itself.
@@ -62,7 +62,7 @@ See [Fix a machine that doesn't match](#fix-a-machine-that-doesnt-match).
 - A NICo installation that runs `nico-bmc-proxy`, reachable from the control plane cluster that runs vCluster Platform.
 - A DNS name for the proxy. Its serving certificate carries DNS names only, so the platform can't reach it by IP address.
 - Platform administrator access to the management API, to create `MachineValidationProfile` resources and edit the NodeProvider.
-- Access to change the NICo Helm values and to restart the proxy.
+- Access to change the NICo Helm values, to add a key to the `nico-roots` Secret, and to restart the proxy.
 
 Set these values to match your installation.
 `PROVIDER`, `NICO_ENDPOINT`, and `INSTANCE_TYPE_ID` are the values you used in [NVIDIA Infra Controller](./overview.mdx).
@@ -76,6 +76,9 @@ Set these values to match your installation.
   PROXY_PORT="1079"
 />
 
+The steps run in this order: write the profile, connect the platform and the proxy, and only then apply the profile.
+Applying a profile takes the machines it selects out of capacity until they read `Matched`, so the proxy has to work first.
+
 ## Describe the required settings
 
 A profile names the settings a kind of machine must have, grouped by where they live.
@@ -83,7 +86,7 @@ For a Redfish `Bios` group, `attribute` is the name from the BMC's attribute reg
 
 Attribute names and values are specific to the hardware vendor and BIOS version.
 They're the keys and values under `Attributes` in the system's Redfish `Bios` resource, the same resource the platform reads.
-Read that resource with your BMC tooling to find them, or run a first check against a draft profile.
+Read that resource with your BMC tooling to find them.
 The setting in the example below shows the shape of a profile, so replace it with your hardware's.
 Each setting's result records the value the BMC reports, as described in [Fix a machine that doesn't match](#fix-a-machine-that-doesnt-match).
 
@@ -116,40 +119,12 @@ Each setting's result records the value the BMC reports, as described in [Fix a 
 The comparison is exact and case-sensitive.
 Before it compares, the platform renders a string as it is, a boolean as `true` or `false`, and a number in decimal.
 
-## Choose the machines a profile applies to
-
-`spec.machines.selector` selects the Machines a profile applies to by their labels, across every NodeProvider.
-A NICo Machine with an instance type carries it as `nico.vcluster.com/instance-type-id`.
-The example uses that label to apply the profile to every machine of one instance type.
-A profile without `spec.machines.selector` selects no machine, and `selector: {}` selects every machine.
-A machine that several profiles select must match all of them.
-
-:::warning Creating a profile takes the machines it selects out of capacity
-NICo node types stop picking a machine for new claims once a new profile selects it.
-They pick it again when it reads `Matched`.
-Widening a profile's selector does the same for the machines it adds.
-Until the NodeProvider has a working proxy, those machines read `Unsupported` or `ReadFailed` and stay out.
-Claims that already run an instance keep their machine.
-If the NodeProvider already serves claims, finish [Point the NodeProvider at the proxy](#point-the-nodeprovider-at-the-proxy) and [Configure nico-bmc-proxy](#configure-nico-bmc-proxy) first.
-:::
-
-Run the command against the management API, as in [NVIDIA Infra Controller](./overview.mdx):
-
-<InterpolatedCodeBlock
-  code={'kubectl apply -f machine-validation-profile.yaml'}
-  language="bash"
-/>
-
-The platform reads a machine once a profile starts selecting it and the machine is free to read.
-A change to a profile's settings doesn't trigger a check.
-The next check of a machine uses the current settings, so ask for one to apply a change now, as described in [Verify the check](#verify-the-check).
+Save the file, but don't apply it yet.
+[Apply the profile](#apply-the-profile) explains `spec.machines` and when to apply it.
 
 ## Point the NodeProvider at the proxy
 
 Set `spec.nico.endpoints.bmcProxy` on the NodeProvider.
-`endpoints` replaces the older `spec.nico.endpoint` field, and the API server refuses a NodeProvider that sets both.
-If yours sets `endpoint`, as the one in [NVIDIA Infra Controller](./overview.mdx) does, move its value to `endpoints.api.url` and remove `endpoint` in the same edit.
-If it sets `insecureSkipTLSVerify`, move that to `endpoints.api.insecureSkipTLSVerify`.
 `bmcProxy.url` is an absolute HTTPS URL that carries the port.
 The port is `1079` unless the site changed it, or the node port if the proxy is exposed through a `NodePort` Service, as described in [Configure nico-bmc-proxy](#configure-nico-bmc-proxy).
 `bmcProxy.caBundle` is the base64 encoding of the PEM of the CA that issued the proxy's serving certificate.
@@ -175,6 +150,10 @@ Paste the output as `caBundle`:
     '        caBundle: [[VAR:CA_BUNDLE:LS0tLS1CRUdJTi...]]'}
 />
 
+A NodeProvider created before `endpoints` existed sets the older `spec.nico.endpoint` field instead, and the API server refuses one that sets both.
+If yours sets `endpoint`, move its value to `endpoints.api.url` and remove `endpoint` in the same edit.
+If it sets `insecureSkipTLSVerify`, move that to `endpoints.api.insecureSkipTLSVerify` in the same edit.
+
 Once the endpoint is set, the platform publishes what the proxy has to be configured with:
 
 <InterpolatedCodeBlock
@@ -199,7 +178,7 @@ It's derived from the NodeProvider's name, not from its display name.
 ## Configure nico-bmc-proxy
 
 Run these steps against the NICo installation, not against vCluster Platform.
-They change the NICo Helm values and end with a restart of the proxy.
+They change the NICo Helm values and the `nico-roots` Secret, and end with a restart of the proxy.
 If the platform runs outside NICo's cluster, they also need a DNS record, a route, and a firewall rule.
 
 NICo installs the proxy as a subchart of its umbrella chart.
@@ -212,16 +191,18 @@ In earlier releases, `nico-bmc-proxy.enabled` defaults to `true`, so check that 
 <Flow>
 <Step>
 
-**Mount the platform's certificate authority**
+**Add the platform's certificate authority to `nico-roots`**
 
-The proxy reads the CA it trusts as an issuer from `admin_root_cafile_path`.
-The chart doesn't mount a file there, so add a Secret that holds `vcluster-platform-ca.pem` and mount it at that path.
-The default path is `/etc/forge/carbide-bmc-proxy/site/admin_root_cert_pem`.
+The proxy reads the CA it trusts as an issuer from the file that `admin_root_cafile_path` names.
+The chart puts no file at that setting's default path, so you provide one.
 
-Verify that the file exists in the running container.
-The proxy skips a file it can't read without logging it.
-A file with no PEM block in it also adds no CA, without an error.
-Only a malformed PEM block fails, which stops the proxy at start.
+The chart mounts the `nico-roots` Secret at `/var/run/secrets/nico-roots`.
+Your site manages that Secret, not the chart.
+Add `vcluster-platform-ca.pem` to it as a new key, through the same process that already manages the Secret, and keep its existing keys.
+The file is then at `/var/run/secrets/nico-roots/vcluster-platform-ca.pem`, and the next step points the proxy at it.
+
+If your site can't add a key to `nico-roots`, mount a Secret of your own with a Helm post-renderer or a Kustomize patch, and use its path in the next step.
+A change made by hand to the Deployment is lost at the next `helm upgrade`.
 
 </Step>
 <Step>
@@ -232,13 +213,17 @@ Only a malformed PEM block fails, which stops the proxy at start.
 Start from the configuration the release renders, keep every table it contains, and add the platform to it.
 The `[tls]` table is required, and the proxy doesn't start without it.
 
-Add the issuer, the principal, and an ACL for the principal:
+Point `admin_root_cafile_path` at the CA file, and add the issuer, the principal, and an ACL for the principal:
 
 <InterpolatedCodeBlock
   language="toml"
   title="nico-bmc-proxy configuration excerpt"
   code={'# append to the existing allowed_principals\n' +
     'allowed_principals = ["...", "external-role/vcluster-platform-[[GLOBAL:PROVIDER]]"]\n' +
+    '\n' +
+    '[tls]\n' +
+    '# keep the existing settings\n' +
+    'admin_root_cafile_path = "/var/run/secrets/nico-roots/vcluster-platform-ca.pem"\n' +
     '\n' +
     '[auth.trust]\n' +
     '# keep the existing settings\n' +
@@ -257,10 +242,8 @@ Add the issuer, the principal, and an ACL for the principal:
 The chart sets `additional_issuer_cns` to an empty list.
 While it's empty, no client certificate becomes an external identity.
 
-The ACL uses wildcards because the platform follows the links the BMC returns.
-It reads the system collection, then each member in order until it finds the one with a `Bios` link and the machine's serial number.
-A refused read of any member fails the whole check.
-The system ID and the name of the pending settings resource vary between hardware.
+The ACL uses wildcards because the system ID and the name of the pending settings resource vary between hardware.
+The platform reads every member of the system collection until it finds the machine's own, so a refused read of any member fails the whole check.
 
 </Step>
 <Step>
@@ -310,8 +293,40 @@ The proxy reloads the CA file on the first connection after five minutes.
 It reads the trust settings, the ACLs, and `allowed_principals` once at start, so restart it after you change them.
 If Stakater Reloader runs in NICo's cluster, the proxy restarts on its own when its ConfigMap changes.
 
+After the restart, verify that the CA file exists in the running container at the path in `admin_root_cafile_path`.
+The proxy skips a file it can't read without logging it.
+A file with no PEM block in it also adds no CA, without an error.
+Only a malformed PEM block fails, which stops the proxy at start.
+
 </Step>
 </Flow>
+
+## Apply the profile
+
+`spec.machines.selector` selects the Machines a profile applies to by their labels, across every NodeProvider.
+A NICo Machine with an instance type carries it as `nico.vcluster.com/instance-type-id`.
+The example uses that label to apply the profile to every machine of one instance type.
+A profile without `spec.machines.selector` selects no machine, and `selector: {}` selects every machine.
+A machine that several profiles select must match all of them.
+
+:::warning Applying a profile takes the machines it selects out of capacity
+NICo node types stop picking a machine for new claims once a new profile selects it.
+They pick it again when it reads `Matched`.
+Widening a profile's selector does the same for the machines it adds.
+Claims that already run an instance keep their machine.
+If the proxy doesn't work, the machines read `Unsupported` or `ReadFailed` and stay out, so check the results right away, as described in [Verify the check](#verify-the-check).
+:::
+
+Run the command against the management API, as in [NVIDIA Infra Controller](./overview.mdx):
+
+<InterpolatedCodeBlock
+  code={'kubectl apply -f machine-validation-profile.yaml'}
+  language="bash"
+/>
+
+The platform reads a machine once a profile starts selecting it and the machine is free to read.
+A change to a profile's settings doesn't trigger a check.
+The next check of a machine uses the current settings, so ask for one to apply a change now, as described in [Verify the check](#verify-the-check).
 
 ## Verify the check
 
@@ -403,7 +418,7 @@ In the messages below, a value in angle brackets stands for one from your site, 
 
 | The message reads | Check |
 | --- | --- |
-| `the BMC proxy did not answer for "<serial>": ...` | That the DNS name resolves, the port in `url` is 1079 or the node port, routing and firewall allow it, `caBundle` is the right CA, and then the mounted CA file. |
+| `the BMC proxy did not answer for "<serial>": ...` | That the DNS name resolves, the port in `url` is 1079 or the node port, routing and firewall allow it, `caBundle` is the right CA, and then the CA file that `admin_root_cafile_path` names. |
 | `GET <path> for "<serial>" was refused: ...` | The ACL and `allowed_principals` first. If they're right, the BMC rejected the credential the proxy holds, which is on the NICo side. |
 | `the BMC proxy knows no BMC for serial "<serial>": ...` | The Machine's `status.hardware.serial`, and NICo's inventory. |
 | `the BMC proxy reached neither the BMC of "<serial>" nor its credential: ...` | NICo's credential for the BMC, or the proxy's route to the BMC. |
