@@ -95,7 +95,7 @@ Configure the audit level through the platform config, which can be modified eit
 
 Audit levels and custom policies both determine payload storage through one of four granularity settings. `Request` stores the request payload. `RequestResponse` also stores the response payload. See [Audit policy](#audit-policy) for the full list.
 
-The platform stores payloads for resource requests only. Long-running requests, such as log streaming, never store payloads. Creates of sensitive resources, such as shared secrets and access keys, keep metadata-only events on every level. See [Default policy exclusions](#default-policy-exclusions) for the full list of affected resources and why. Independently of the level or policy, the platform never stores credentials from a payload. See [Credentials in payloads](#credentials-in-payloads).
+The platform stores payloads for resource requests only. Long-running requests, such as log streaming, never store payloads. Creates of sensitive resources, such as shared secrets and access keys, keep metadata-only events on every level. See [Default policy exclusions](#default-policy-exclusions) for the full list of affected resources and why. Regardless of the audit level or policy, the platform never stores credentials from a payload. See [Credentials in payloads](#credentials-in-payloads).
 
 The platform always stores payloads as JSON:
 
@@ -130,6 +130,10 @@ The following reasons can appear as annotation values:
 
 Some request and response payloads carry credentials, such as access keys, tokens, passwords, and Kubernetes Secret data. The platform never writes these credentials to an audit event. It applies this protection after the audit policy picks the granularity of an event. The protection holds at every audit level and under a custom `policy.rules` list.
 
+:::warning Review audit events written before the fix
+vCluster Platform versions before 4.12.8 stored these credentials in audit events. Audit stores, log files, and webhook targets that hold events from those versions can contain access keys, tokens, passwords, and Secret data. Review who can read them, and purge the events you don't need. Rotate the credentials that someone could have read, starting with cluster access keys. See [Persist audit logs](#persist-audit-logs) for where the platform stores events.
+:::
+
 The platform handles the payload of each resource in one of three ways:
 
 - **Omitted**: The platform stores no payload. The event keeps all of its metadata and carries the [omission annotation](#omitted-payloads) with the reason `sensitive`.
@@ -154,20 +158,20 @@ The platform omits the request and response payloads of these resources:
 
 | Resource | API group | Payload carries |
 |---|---|---|
-| `clusters/accesskey`, `virtualclusterinstances/accesskey`, `virtualclusterinstances/nodeaccesskey` | `management.loft.sh` | Agent and node access keys. |
-| `virtualclusterinstances/kubeconfig`, `virtualclusterinstances/joinscript`, `virtualclusterinstances/standalone` | `management.loft.sh` | Kubeconfigs, bootstrap tokens, and private keys. |
-| `virtualclusterinstances/externaldatabase`, `virtualclusterinstances/snapshotcredentials` | `management.loft.sh` | Database passwords and storage credentials. |
-| `configs`, `tenants/config`, `oidcclients` | `management.loft.sh` | SSO and OIDC client secrets. |
-| `users/profile` | `management.loft.sh` | A new password. |
-| `redirecttokens`, `directclusterendpointtokens`, `ingressauthtokens`, `selves` | `management.loft.sh` | Tokens. |
-| `apps/credentials` | `management.loft.sh` | Resolved project secret values, such as chart registry passwords. |
-| `stackinstances/outputs` | `management.loft.sh` | Stack output values, including sensitive outputs. |
-| `backups`, `backups/apply` | `management.loft.sh` | A raw copy of all platform objects. |
-| `convertvirtualclusterconfig` | `management.loft.sh` | A full vCluster config. |
-| `nodeproviders/exec` | `management.loft.sh` | Terraform state with the node join token. |
-| `kiosk` | `management.loft.sh` | An embedded access key. |
+| `clusters/accesskey`, `virtualclusterinstances/accesskey`, `virtualclusterinstances/nodeaccesskey` | `management.loft.sh` | Agent and node access keys |
+| `virtualclusterinstances/kubeconfig`, `virtualclusterinstances/joinscript`, `virtualclusterinstances/standalone` | `management.loft.sh` | Kubeconfigs, bootstrap tokens, and private keys |
+| `virtualclusterinstances/externaldatabase`, `virtualclusterinstances/snapshotcredentials` | `management.loft.sh` | Database passwords and storage credentials |
+| `configs`, `tenants/config`, `oidcclients` | `management.loft.sh` | SSO and OIDC client secrets |
+| `users/profile` | `management.loft.sh` | A new password |
+| `redirecttokens`, `directclusterendpointtokens`, `ingressauthtokens`, `selves` | `management.loft.sh` | Tokens |
+| `apps/credentials` | `management.loft.sh` | Resolved project secret values, such as chart registry passwords |
+| `stackinstances/outputs` | `management.loft.sh` | Stack output values, including sensitive outputs |
+| `backups`, `backups/apply` | `management.loft.sh` | A raw copy of all platform objects |
+| `convertvirtualclusterconfig` | `management.loft.sh` | A full vCluster config |
+| `nodeproviders/exec` | `management.loft.sh` | Terraform state with the node join token |
+| `kiosk` | `management.loft.sh` | An embedded access key |
 
-A resource of the `management.loft.sh` or `cluster.loft.sh` API groups that the platform doesn't know is also omitted. Resources of other API groups, other than core Secrets, are stored unchanged.
+The platform also omits the payload of any `management.loft.sh` or `cluster.loft.sh` resource it doesn't recognize. It stores the payloads of all other API groups unchanged, except core Secrets.
 
 #### Redacted resources
 
@@ -190,11 +194,7 @@ For every redacted resource, the platform also replaces the `kubectl.kubernetes.
 
 For omitted and redacted resources, the platform also replaces the messages of a failure `Status` with `<REDACTED>`, because a validation error can repeat the rejected value.
 
-The agent applies the same protection to the events it records and sends to the platform. An agent on an older version keeps recording Secret data until you upgrade it.
-
-:::warning Review audit events written before the fix
-vCluster Platform versions before 4.12.8 stored these credentials in audit events. Audit stores, log files, and webhook targets that hold events from those versions can contain access keys, tokens, passwords, and Secret data. Review who can read them, and purge the events you don't need. Rotate the credentials that someone could have read, starting with cluster access keys. See [Persist audit logs](#persist-audit-logs) for where the platform stores events.
-:::
+The agent applies the same protection to the events it records and sends to the platform. An agent on a version from before the fix keeps recording Secret data in the events it sends. Upgrade each agent to the same version as the platform.
 
 ## Audit policy
 
@@ -206,7 +206,7 @@ Audit policy is a more complex alternative to audit levels, letting you define e
 - `RequestResponse`: Log event metadata, and request and response bodies. This doesn't apply for non-resource requests.
 
 :::warning Custom rules replace the defaults entirely
-Setting a non-empty `policy.rules` list under `config.audit` replaces the resolved default policy outright, and the platform then ignores the `level` field. None of the [default policy exclusions](#default-policy-exclusions) apply automatically. Start from the [default rules for a level](#default-policy-rules-by-level) and add to them, rather than writing a custom policy from scratch. An empty `rules: []` list doesn't count as a custom policy: the platform still resolves and applies the configured level's defaults. A custom policy doesn't turn off [credential protection](#credentials-in-payloads). Credentials stay out of payloads, whatever the rules say.
+Setting a non-empty `policy.rules` list under `config.audit` replaces the resolved default policy outright, and the platform then ignores the `level` field. None of the [default policy exclusions](#default-policy-exclusions) apply automatically. Start from the [default rules for a level](#default-policy-rules-by-level) and add to them, rather than writing a custom policy from scratch. An empty `rules: []` list doesn't count as a custom policy: the platform still resolves and applies the configured level's defaults. A custom policy doesn't turn off [credential protection](#credentials-in-payloads).
 :::
 
 An example policy that catches all requests:
@@ -254,12 +254,12 @@ For `create` requests only, the platform always logs these resources at `Metadat
 |---|---|---|
 | `ownedaccesskeys`, `resetaccesskeys` | `management.loft.sh` | The response contains the access key value. |
 | `sharedsecrets` | `management.loft.sh` | The request can contain the secret data. |
-| `clusters` | `management.loft.sh` | Cluster registration includes a kubeconfig or connection token in the request. |
+| `clusters` | `management.loft.sh` | Registering a cluster connects the platform to it. The request names the Secret that holds the cluster's kubeconfig, not the kubeconfig itself. |
 | `users/profile` | `management.loft.sh` | The request can contain a new password. |
 | `virtualclusterinstances/kubeconfig` | `management.loft.sh` | The response contains a working kubeconfig. This rule only applies if you remove the resource from the never-logged list above, since that rule matches first. |
 | `virtualclusterinstances/snapshotcredentials` | `management.loft.sh` | The response contains sensitive storage credentials. |
 
-This keeps the event auditable (who did it, when, on which object) without writing the credential itself into the audit log, which is typically retained longer and read more widely than the underlying secret store.
+This keeps the event auditable (who did it, when, on which object) without writing the credential itself into the audit log, which is typically retained longer and read more widely than the underlying secret store. Credential fields stay out of payloads at every level anyway, as described in [Credentials in payloads](#credentials-in-payloads). This rule also keeps the rest of the payload out of the event.
 
 ### Metadata-only for long-running requests
 
