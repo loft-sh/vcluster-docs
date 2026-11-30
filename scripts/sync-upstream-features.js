@@ -54,6 +54,7 @@ const DEPRECATED_FEATURES = new Set([
   'vcp-distro-isolated-cp',  // removed in v0.28; upstream keeps it as ui.hidden
   'devpod',
   'disable-platform-db',  // allowBefore: 2025-09-09 - expires soon
+  'auto-nodes-bcm',  // removed in Platform 5.0; still active in plans scale.yaml
 ]);
 
 // Parse args
