@@ -128,6 +128,7 @@ patch and minor releases alike. Never edit the file by hand. The PR-time
 - [ ] Update: End of support dates for older versions
 - [ ] Update: End of life dates
 - [ ] Verify: Dates follow lifecycle policy
+- [ ] Check: `docs/lifecycle.mdx` (Release lifecycle). Its table builds from both supported-versions partials, so don't edit the table. Confirm the hand-written examples in its prose (the LTS standard dates and the Platform/vCluster EOL example) are still current
 
 ### Item 9: Update Compatibility Matrix
 
@@ -228,6 +229,7 @@ Ready for: Build & Test
 | `netlify.toml` | Redirect config | AI |
 | `hack/test-vcluster-0.XX.hurl` | SEO/redirect tests | AI |
 | `vcluster/reference/lifecycle-policy.mdx` | Support dates & compat | User |
+| `docs/lifecycle.mdx` | Combined Platform + vCluster lifecycle; table generated from partials, prose examples checked by hand | User |
 | `vcluster_versioned_docs/version-0.XX.0/` | Versioned docs | User |
 | `vcluster_versions.json` | Version list | Auto |
 
