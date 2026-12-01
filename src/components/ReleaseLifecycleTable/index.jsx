@@ -1,0 +1,93 @@
+import React from 'react';
+import platformPartial from '!!raw-loader!@site/docs/_partials/platform_supported_versions.mdx';
+import vclusterPartial from '!!raw-loader!@site/docs/_partials/vcluster_supported_versions.mdx';
+import { joinLifecycle, filterPlatformRange } from './joinLifecycle';
+import styles from './styles.module.css';
+
+// Rows come from the supported-versions partials at build time. Edit those
+// partials, not this component, when release dates or defaults change.
+const allRows = joinLifecycle(platformPartial, vclusterPartial);
+
+function ReleaseName({ row }) {
+  return (
+    <>
+      v{row.platform}
+      {row.ltsPair && <> <a href="#lts-releases"><strong>(LTS pair)</strong></a></>}
+    </>
+  );
+}
+
+// Wide containers get the table; narrow ones get one card per Platform
+// release. CSS shows exactly one of the two, and display: none also hides the
+// other from screen readers.
+//
+// `since` and `before` limit the Platform releases shown, for example
+// since="5.0" for the v5 line and before="5.0" for the v4 line.
+export default function ReleaseLifecycleTable({ since, before }) {
+  const rows = filterPlatformRange(allRows, { since, before });
+  return (
+    <div className={styles.wrapper}>
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            <th>Platform</th>
+            <th>Default vCluster</th>
+            <th>Default Kubernetes</th>
+            <th>Platform EOS</th>
+            <th>Platform EOL</th>
+            <th>vCluster EOS</th>
+            <th>vCluster EOL</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.platform}>
+              <td><ReleaseName row={row} /></td>
+              <td>v{row.vcluster}</td>
+              <td>{row.kubernetes}</td>
+              <td>{row.platformEos}</td>
+              <td>{row.platformEol}</td>
+              <td>{row.vclusterEos}</td>
+              <td>{row.vclusterEol}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <ul className={styles.cards}>
+        {rows.map((row) => (
+          <li key={row.platform} className={styles.card}>
+            <p className={styles.cardTitle}>Platform <ReleaseName row={row} /></p>
+            <dl className={styles.defaults}>
+              <dt>Default vCluster</dt>
+              <dd>v{row.vcluster}</dd>
+              <dt>Default Kubernetes</dt>
+              <dd>{row.kubernetes}</dd>
+            </dl>
+            <table className={styles.dates}>
+              <thead>
+                <tr>
+                  <td />
+                  <th scope="col">EOS</th>
+                  <th scope="col">EOL</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Platform</th>
+                  <td>{row.platformEos}</td>
+                  <td>{row.platformEol}</td>
+                </tr>
+                <tr>
+                  <th scope="row">vCluster</th>
+                  <td>{row.vclusterEos}</td>
+                  <td>{row.vclusterEol}</td>
+                </tr>
+              </tbody>
+            </table>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
