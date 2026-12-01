@@ -25,6 +25,7 @@ export const vclusterHiddenVersions = [];
 export const platformHiddenVersions = [];
 
 export const vclusterEOLVersions = [
+  { to: "https://www.vcluster.com/docs/v0.35", label: "v0.35 (EOS)" },
   { to: "https://www.vcluster.com/docs/v0.34", label: "v0.34 (EOL)" },
   { to: "https://www.vcluster.com/docs/v0.33", label: "v0.33 (EOL)" },
   { to: "https://www.vcluster.com/docs/v0.32", label: "v0.32 (EOL)" },
@@ -44,6 +45,7 @@ export const vclusterEOLVersions = [
 ];
 
 export const platformEOLVersions = [
+  { to: "https://www.vcluster.com/docs/v4.9", label: "v4.9 (EOS)" },
   { to: "https://www.vcluster.com/docs/v4.8", label: "v4.8 (EOS)" },
   { to: "https://www.vcluster.com/docs/v4.7", label: "v4.7 (EOL)" },
   { to: "https://www.vcluster.com/docs/v4.6", label: "v4.6 (EOL)" },

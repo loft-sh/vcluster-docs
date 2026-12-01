@@ -287,7 +287,7 @@ const config = {
           [remarkVersionTokens, { siteDir: __dirname }],
         ],
         lastVersion: "0.38.0",
-        onlyIncludeVersions: ["current", "0.38.0", "0.37.0", "0.36.0", "0.35.0"],
+        onlyIncludeVersions: ["current", "0.38.0", "0.37.0", "0.36.0"],
         versions: {
           current: {
             label: "main 🚧",
@@ -304,11 +304,6 @@ const config = {
           },
           "0.36.0": {
             label: "v0.36 (EOS)",
-            banner: "none",
-            badge: true,
-          },
-          "0.35.0": {
-            label: "v0.35 (EOS)",
             banner: "none",
             badge: true,
           },
@@ -329,7 +324,7 @@ const config = {
           [remarkVersionTokens, { siteDir: __dirname }],
         ],
         lastVersion: "5.0.0",
-        onlyIncludeVersions: ["current", "5.0.0", "4.12.0", "4.11.0", "4.10.0", "4.9.0"],
+        onlyIncludeVersions: ["current", "5.0.0", "4.12.0", "4.11.0", "4.10.0"],
         versions: {
           current: {
             label: "main 🚧",
@@ -351,11 +346,6 @@ const config = {
           },
           "4.10.0": {
             label: "v4.10",
-            banner: "none",
-            badge: true,
-          },
-          "4.9.0": {
-            label: "v4.9 (EOS)",
             banner: "none",
             badge: true,
           },
