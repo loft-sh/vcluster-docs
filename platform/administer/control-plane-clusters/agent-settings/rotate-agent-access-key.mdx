@@ -1,0 +1,144 @@
+---
+title: Rotate an agent access key
+sidebar_label: Rotate agent access key
+sidebar_position: 6
+description: Replace the access key a connected cluster's platform agent uses, restart the agent, and confirm that the platform rejects the old key.
+---
+
+import Flow, { Step } from "@site/src/components/Flow";
+import InterpolatedCodeBlock from "@site/src/components/InterpolatedCodeBlock";
+import PageVariables from "@site/src/components/PageVariables";
+import NavStep from "@site/src/components/NavStep";
+
+<PageVariables CLUSTER_NAME="my-cluster" AGENT_NAMESPACE="vcluster-platform" PLATFORM_NAMESPACE="vcluster-platform" PLATFORM_HOST="platform.example.com" />
+
+Each connected cluster's agent authenticates to the platform with its own access key. Rotate that key when it might be exposed, such as after it appears in a log, or on a schedule your security policy sets.
+
+The platform creates the agent key when you [connect the cluster](../connect-cluster.mdx). It isn't one of the user [access keys](../../authentication/access-keys.mdx), and it doesn't appear under <NavStep>Platform > Users & Roles</NavStep>. The key is stored on the control plane cluster where the platform runs, as an AccessKey resource named `loft-agent-<cluster-name>` with the label `loft.sh/cluster=<cluster-name>`.
+
+## Before you begin
+
+- You need `kubectl` access to the control plane cluster where the platform runs, with permission to delete `accesskeys.storage.loft.sh`.
+- You need `kubectl` and `helm` access to the connected cluster whose key you rotate.
+- You need a platform [access key](../../authentication/access-keys.mdx#create-an-access-key) with admin permissions to request the new agent key.
+- Plan a short maintenance window. The platform can't reach the cluster from the moment you delete the old key until the agent restarts with the new one.
+- Each connected cluster needs its own update and restart. The platform doesn't send a replaced key to an agent that's already running.
+- To rotate the key of the cluster the platform itself runs on, follow [Rotate the key for the platform's own cluster](#rotate-the-key-for-the-platforms-own-cluster) instead. That cluster's agent is part of the platform.
+
+## When the old key stops working
+
+Within seconds of deleting the key, the platform rejects the old key for every request, including the agent's own connection. You don't need to restart anything for the old key to stop working.
+
+A running agent reads its key only at startup. Until you give it the new key and restart it, the agent can't reach the platform, and the cluster shows as disconnected. That's expected during the rotation.
+
+## Rotate the key for a connected cluster
+
+Run the first three steps against the control plane cluster where the platform runs. Run the remaining steps against the connected cluster.
+
+<Flow id="rotate-agent-access-key">
+  <Step>
+    Save the old key so you can confirm later that the platform rejects it.
+
+    <InterpolatedCodeBlock
+      code={'export OLD_KEY=$(kubectl get accesskeys.storage.loft.sh -l loft.sh/cluster=[[GLOBAL:CLUSTER_NAME]] -o jsonpath=\'{.items[0].spec.key}\')'}
+      language="bash"
+    />
+  </Step>
+  <Step>
+    Delete the agent key. The platform stops accepting the old key and disconnects the agent.
+
+    <InterpolatedCodeBlock
+      code={'kubectl delete accesskeys.storage.loft.sh -l loft.sh/cluster=[[GLOBAL:CLUSTER_NAME]]'}
+      language="bash"
+    />
+  </Step>
+  <Step>
+    Request the cluster's access key from the platform API, using your admin access key. Because no key exists, the platform creates a new one and returns it.
+
+    <InterpolatedCodeBlock
+      code={'export ACCESS_KEY=[[VAR:ADMIN_ACCESS_KEY:your-admin-access-key]]\nexport NEW_KEY=$(curl -s "https://[[GLOBAL:PLATFORM_HOST]]/kubernetes/management/apis/management.loft.sh/v1/clusters/[[GLOBAL:CLUSTER_NAME]]/accesskey" \\\n  -H "Authorization: bearer $ACCESS_KEY" | jq -r .accessKey)\necho ${#NEW_KEY}'}
+      language="bash"
+    />
+
+    The output is `64`. Any other value means the request failed, for example because of a wrong cluster name. Don't continue until it succeeds.
+  </Step>
+  <Step>
+    Switch your `kubectl` context to the connected cluster. Then update the agent's Helm release with the new key. The command reuses the chart your agent was installed from, and `--reuse-values` keeps every other value you set when you installed it.
+
+    <InterpolatedCodeBlock
+      code={'helm upgrade loft $(helm get metadata loft -n [[GLOBAL:AGENT_NAMESPACE]] -o json | jq -r .chart) \\\n  --repo https://charts.loft.sh \\\n  --namespace [[GLOBAL:AGENT_NAMESPACE]] \\\n  --version $(helm get metadata loft -n [[GLOBAL:AGENT_NAMESPACE]] -o json | jq -r .version) \\\n  --reuse-values \\\n  --set token=$NEW_KEY'}
+      language="bash"
+    />
+
+    If you installed the agent with `tokenSecretRef`, update the key that `tokenSecretRef.tokenKey` names in that Secret instead (`token` by default), and skip the Helm upgrade.
+  </Step>
+  <Step>
+    Restart the agent. It reads the new key from the `loft-agent-connection` Secret when it starts.
+
+    <InterpolatedCodeBlock
+      code={'kubectl rollout restart deployment/loft -n [[GLOBAL:AGENT_NAMESPACE]]\nkubectl rollout status deployment/loft -n [[GLOBAL:AGENT_NAMESPACE]]'}
+      language="bash"
+    />
+  </Step>
+</Flow>
+
+## Rotate the key for the platform's own cluster
+
+The control plane cluster where the platform runs connects through an agent embedded in the platform. When the platform starts, it writes the current key into its own `loft-agent-connection` Secret. To rotate that key, delete it and restart the platform. Restarting the platform briefly interrupts the UI and API.
+
+<Flow id="rotate-local-agent-access-key">
+  <Step>
+    Find the name of the platform's own cluster. It's the cluster with `spec.local` set to `true`.
+
+    ```bash
+    export LOCAL_CLUSTER=$(kubectl get clusters.storage.loft.sh -o jsonpath='{.items[?(@.spec.local==true)].metadata.name}')
+    echo $LOCAL_CLUSTER
+    ```
+  </Step>
+  <Step>
+    Save the old key so you can confirm later that the platform rejects it.
+
+    ```bash
+    export OLD_KEY=$(kubectl get accesskeys.storage.loft.sh -l loft.sh/cluster=$LOCAL_CLUSTER -o jsonpath='{.items[0].spec.key}')
+    ```
+  </Step>
+  <Step>
+    Delete the agent key. The platform stops accepting the old key.
+
+    ```bash
+    kubectl delete accesskeys.storage.loft.sh -l loft.sh/cluster=$LOCAL_CLUSTER
+    ```
+  </Step>
+  <Step>
+    Restart the platform. On startup it creates a new key and writes it to the agent's Secret.
+
+    <InterpolatedCodeBlock
+      code={'kubectl rollout restart deployment/loft -n [[GLOBAL:PLATFORM_NAMESPACE]]'}
+      language="bash"
+    />
+  </Step>
+</Flow>
+
+## Verify
+
+Confirm that the platform rejects the old key. A `401` response means the platform no longer accepts it.
+
+<InterpolatedCodeBlock
+  code={'curl -s -o /dev/null -w \'%{http_code}\\n\' -X POST \\\n  -H "Authorization: Bearer $OLD_KEY" -H "Content-Type: application/json" -d \'{}\' \\\n  "https://[[GLOBAL:PLATFORM_HOST]]/kubernetes/management/apis/management.loft.sh/v1/selves"'}
+  language="bash"
+/>
+
+Confirm that the agent reconnected. For the platform's own cluster, use the platform's namespace. The agent's logs shouldn't show `platform access key not found` or `Agent cannot reach platform` after the restart.
+
+<InterpolatedCodeBlock
+  code={'kubectl logs deployment/loft -n [[GLOBAL:AGENT_NAMESPACE]] --since=5m | grep -E "access key not found|cannot reach platform"'}
+  language="bash"
+/>
+
+The command returns no output when the agent connected with the new key. You can also check that the cluster shows as connected under <NavStep>Infra Management > Control Plane Clusters</NavStep> in the platform UI.
+
+## Related topics
+
+- [Connect a cluster](../connect-cluster.mdx)
+- [Access keys](../../authentication/access-keys.mdx)
+- [Troubleshoot connected cluster connection failures](../../troubleshoot/connected-cluster-connectivity.mdx)
