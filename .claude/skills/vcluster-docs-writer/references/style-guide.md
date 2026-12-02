@@ -97,6 +97,41 @@ Vale keeps flagging it, don't hand-edit around individual warnings; scope `Googl
 glob matches the file's **current** name: a page rename after the override was added leaves
 a dead glob that silently stops applying, and the warnings resurface with no obvious cause.
 
+## Word Choice: "carry"
+
+"Carry" and "carries" are vague verbs. They often stand in for a more exact verb: an object
+*has* a label, a field *contains* a value, a page *describes* a procedure. Choose the verb
+that says what the relationship actually is.
+
+| The sentence means | Use | Instead of |
+|---|---|---|
+| An object has a label, annotation, taint, or field | has, sets | The synced copy carries the scope term. |
+| A field, Secret, or value holds data | contains, stores | `vcluster.loft.sh/object-namespace` carries the original namespace. |
+| A metric series or log line has a label or field | has, includes | These log lines carry a `reason` field. |
+| An image or package ships a component | includes, ships | the `kine` binary carried by the stock distro image |
+| Something identifies or indicates something | identifies, shows, indicates | Neither carries tenant identity. |
+| Someone performs a procedure ("carry out") | do, run, perform, complete | the page that carries it out |
+| A setting persists or moves ("carry over") | persist, stay, copy, apply to | Settings carry over to the new version. |
+
+Rewritten:
+
+- **Do Not**: Tenant workload nodes carry a dedicated label and taint.
+- **Do**: Tenant workload nodes have a dedicated label and taint.
+- **Do Not**: The data source carries no password.
+- **Do**: The data source contains no password.
+
+Keep "carry" when it is the established technical term for moving data, usually
+networking: a trunk port carries tagged VLAN traffic, a tunnel carries encrypted traffic.
+Also keep it inside quoted UI text, API names, and code.
+
+The `Loft.carry` Vale rule flags each use at `suggestion` level. Suggestions are below the
+repo's `MinAlertLevel = warning`, so the rule never fails CI and doesn't show in a default
+run. To see these hits while writing or reviewing a page, run:
+
+```bash
+vale --minAlertLevel suggestion path/to/page.mdx
+```
+
 ## Oxford Comma
 
 Use the Oxford comma (serial comma) before the last item when listing 3 or more items in a sentence.
