@@ -44,21 +44,21 @@ The following reasons can appear as annotation values:
 | `unsupported-encoding` | The payload used a content encoding or media type that the platform can't convert to JSON. |
 | `invalid-json` | The payload wasn't valid JSON and not in any recognized format. |
 | `sensitive` | The resource includes credentials in its payload, so the platform never stores it. See [Credentials in payloads](#credentials-in-payloads). |
-| `redaction-failed` | The platform couldn't find the credential fields of a redacted resource in the payload, for example in a JSON patch. |
+| `redaction-failed` | The payload of a redacted resource wasn't a JSON object the platform could redact, such as a JSON patch. |
 
 ### Credentials in payloads
 
 Some request and response payloads include credentials, such as access keys, tokens, passwords, and Kubernetes Secret data. The platform never writes these credentials to an audit event. It applies this protection after the audit policy picks the granularity of an event. The protection holds at every audit level and under a custom `policy.rules` list.
 
 :::warning Review audit events written before the fix
-vCluster Platform versions before 4.12.8 and 5.0.1 stored these credentials in audit events. Audit stores, log files, and webhook targets that hold events from those versions can contain access keys, tokens, passwords, and Secret data. Review who can access these events and purge any you don't need. Then rotate the affected credentials, starting with cluster access keys. See [Persist audit logs](./audit.mdx#persist-audit-logs) for where the platform stores events.
+vCluster Platform v4.12.7 and earlier, and v5.0.0, stored these credentials in audit events. Audit stores, log files, and webhook targets that hold events from those versions can contain access keys, tokens, passwords, and Secret data. Review who can access these events and purge any you don't need. Then rotate the affected credentials, starting with cluster access keys. See [Persist audit logs](./audit.mdx#persist-audit-logs) for where the platform stores events.
 :::
 
 The platform handles the payload of each resource in one of three ways:
 
 - **Omitted**: The platform doesn't store the payload. The event keeps all of its metadata plus an [omission annotation](#omitted-payloads) with the reason `sensitive`.
 - **Redacted**: The platform stores the payload, but replaces the value of each credential field with `<REDACTED>`. Fields containing maps retain their keys but the associated values are redacted.
-- **Stored**: The payload contains no credentials so the platform stores it unchanged.
+- **Stored**: The payload contains no credentials, so the platform stores it unchanged.
 
 An event with an omitted payload looks like this:
 
@@ -111,6 +111,7 @@ The platform redacts the credential fields of these resources and stores the res
 | `stacktemplates`, `stackinstances`, `argocdapplications`, `argocdapplicationtemplates` | `management.loft.sh` | Parameter values, Helm values, and plugin and Jsonnet variables |
 | `nodeproviders`, `nodeproviders/status`, `projects/nodetypes`, `machineconfigtemplates` | `management.loft.sh` | Helm values, Terraform and machine templates, and cloud-init templates |
 | `storageaccounts`, `storageaccounts/status`, `storageprofiles`, `storagevolumes`, `storagevolumes/status` | `management.loft.sh` | Weka users, tenants, and file systems |
+| `slurmclusters`, `slurmclusters/status`, `slurmtemplates` | `management.loft.sh` | Parameter values |
 | `licenses/request` | `management.loft.sh` | `status.output` |
 | `events`, `agentauditevents` | `management.loft.sh` | The request and response payloads that stored audit events embed |
 
@@ -118,7 +119,7 @@ For every redacted resource, the platform also replaces the `kubectl.kubernetes.
 
 For omitted and redacted resources, the platform also replaces the messages of a failure `Status` with `<REDACTED>`, because a validation error can repeat the rejected value.
 
-The agent applies the same protection to the events it records and sends to the platform. An agent on a version from before the fix keeps recording Secret data in the events it sends. Upgrade each agent to the same version as the platform.
+The agent applies the same protection to the events it records and sends to the platform. An agent on v4.12.7 or earlier, or on v5.0.0, still records credentials, including Secret data, in the events it sends, and the platform stores those events as sent. Upgrade each agent to the same version as the platform.
 
 ## Audit policy
 
@@ -130,7 +131,7 @@ Audit policy is a more complex alternative to audit levels, letting you define e
 - `RequestResponse`: Log event metadata, and request and response bodies. This doesn't apply for non-resource requests.
 
 :::warning Custom rules replace the defaults entirely
-Setting a non-empty `policy.rules` list under `config.audit` replaces the resolved default policy outright, and the platform then ignores the `level` field. None of the [default policy exclusions](#default-policy-exclusions) apply automatically. Authentication events and connector requests then follow your rules too, so a policy without the built-in rules can drop sign-in events or record connector request bodies. Start from the [default rules for a level](#default-policy-rules-by-level) and add to them, rather than writing a custom policy from scratch. An empty `rules: []` list doesn't count as a custom policy. The platform still resolves and applies the configured level's defaults. A custom policy doesn't turn off [credential protection](#credentials-in-payloads).
+Setting a non-empty `policy.rules` list under `config.audit` replaces the resolved default policy outright, and the platform then ignores the `level` field. None of the [default policy exclusions](#default-policy-exclusions) apply automatically. Authentication events and connector requests then follow your rules too, so a policy without the built-in rules can drop sign-in events or record connector request bodies. Start from the [default rules for a level](#default-policy-rules-by-level) and add to them, rather than writing a custom policy from scratch. An empty `rules: []` list doesn't count as a custom policy. The platform still resolves and applies the configured level's defaults. You can't turn off [credential protection](#credentials-in-payloads) with a custom policy.
 :::
 
 An example policy that catches all requests:
@@ -151,8 +152,6 @@ See the [complete policy reference](../../../api/resources/config.mdx#status-aud
 ## Default policy exclusions
 
 Before a request reaches an audit level's own rules, six built-in rules run first, in this order. Because the platform uses the first matching rule, these built-ins take priority over anything the level would otherwise log. They apply to all four audit levels.
-
-These rules decide only whether an event is logged and at which granularity. Which payloads may hold credentials is decided separately, at every level and under a custom policy. See [Credentials in payloads](#credentials-in-payloads).
 
 1. [Never logged](#never-logged)
 1. [Authentication activity](#metadata-only-for-authentication-activity)
@@ -201,7 +200,7 @@ For `create` requests only, the platform always logs these resources at `Metadat
 | Resource | API group | Why |
 |---|---|---|
 | `ownedaccesskeys`, `resetaccesskeys` | `management.loft.sh` | The response contains the access key value. |
-| `clusters` | `management.loft.sh` | Registering a cluster connects the platform to it. The request names the Secret that holds the cluster's kubeconfig, not the kubeconfig itself. |
+| `clusters` | `management.loft.sh` | Registering a cluster connects it to the platform. The request names the Secret that holds the cluster's kubeconfig, not the kubeconfig itself. |
 | `users/profile` | `management.loft.sh` | The request can contain a new password. |
 | `virtualclusterinstances/kubeconfig` | `management.loft.sh` | The response contains a working kubeconfig. This rule only applies if you remove the resource from the never-logged list above, since that rule matches first. |
 | `virtualclusterinstances/snapshotcredentials` | `management.loft.sh` | The response contains sensitive storage credentials. |
@@ -209,7 +208,7 @@ For `create` requests only, the platform always logs these resources at `Metadat
 | `osimages/upload` | `management.loft.sh` | The response contains upload targets, each of which grants write access to the image until it expires. |
 | `metal3bmcs/redfish` | `cluster.loft.sh` | Proxied BMC requests and responses carry BMC account passwords and session tokens. |
 
-This keeps the event auditable (who did it, when, on which object) without writing the credential itself into the audit log, which is typically retained longer and read more widely than the underlying secret store. Credential fields stay out of payloads at every level anyway, as described in [Credentials in payloads](#credentials-in-payloads). This rule also keeps the rest of the payload out of the event.
+This keeps the event auditable (who did it, when, on which object) without writing the credential itself into the audit log, which is typically retained longer and read more widely than the underlying secret store. [Credential protection](#credentials-in-payloads) would keep the credential out regardless. This rule also leaves out the rest of the payload.
 
 ### Metadata-only for long-running requests
 
@@ -222,8 +221,6 @@ This keeps the event auditable (who did it, when, on which object) without writi
 ## Default policy rules by level
 
 Each audit level resolves to a fixed list of policy rules, evaluated in order, where the first match sets an event's granularity. Copy the rules for a level below as a starting point for a custom policy, then add, remove, or reorder rules to fit your needs. All four levels start with the same six rules, covered in [Default policy exclusions](#default-policy-exclusions), followed by level-specific rules for everything else.
-
-A `Request` or `RequestResponse` rule doesn't store credentials. The platform omits or redacts them after the rule matches, as described in [Credentials in payloads](#credentials-in-payloads).
 
 <Tabs
   defaultValue="1"
