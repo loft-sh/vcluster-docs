@@ -264,6 +264,10 @@ Docs in Notion.
 Keep it short and in this shape:
 
 ```markdown
+**Review ask:** <Intent check | Full review>, about <minutes> minutes,
+<sections 1 and 2 | all five sections> of "How to review a docs PR".
+<one short reason, only for a Full review>
+
 **Fact check summary** (verified at `<repo>@<ref>`)
 
 **Needs your eyes**
@@ -279,8 +283,21 @@ flags, and UI paths>.
 
 Rules for the comment:
 
-- **Unverified claims come first.** They're the reason the comment exists. Leave
-  the section out only when there are none, and say so.
+- **The review ask goes on top.** It tells the engineer what kind of review
+  this is and how long to spend, before they read anything else. The review
+  asks and their checks are defined in "How to review a docs PR".
+- **Default to an Intent check.** It covers sections 1 and 2 (intent and gaps)
+  in about 15 to 30 minutes. Most PRs need nothing more.
+- **Ask for a Full review only when the PR makes high-stakes claims.** Use it
+  for a new feature, a changed default, security or tenant isolation
+  statements, destructive steps such as deletes, drains, and upgrades, or
+  install and upgrade procedures. It covers all five sections in about 30 to
+  60 minutes. Say in a few words which of these applies.
+- **Don't ask the engineer to run a procedure.** The docs team runs documented
+  steps. If a procedure can't be tested that way, say so in the summary and ask
+  the user how to proceed, instead of adding it to the engineer's review.
+- **Unverified claims come next.** They're the reason the rest of the comment
+  exists. Leave the section out only when there are none, and say so.
 - **No private evidence.** `loft-sh/vcluster-docs` is public. Leave out file
   paths and line numbers from private repos, customer names, and anything else
   on the "Public GitHub, private Linear" list in "How to contribute to docs".
