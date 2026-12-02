@@ -127,7 +127,7 @@ patch and minor releases alike. Never edit the file by hand. The PR-time
 - [ ] Update: Release date for new version
 - [ ] Update: End of support dates for older versions
 - [ ] Update: End of life dates
-- [ ] Verify: Dates follow lifecycle policy
+- [ ] Verify: Dates follow lifecycle policy. From v0.38, a new minor gets EOS at release + 6 months and EOL at release + 9 months, the same as Platform. v0.37 and earlier kept 3 + 3, and the v0.37 LTS row keeps its LTS dates
 - [ ] Check: `docs/lifecycle.mdx` (Release lifecycle). Its table builds from both supported-versions partials, so don't edit the table. Confirm the hand-written examples in its prose (the LTS standard dates and the Platform/vCluster EOL example) are still current
 
 ### Item 9: Update Compatibility Matrix
