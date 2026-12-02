@@ -105,12 +105,13 @@ that says what the relationship actually is.
 
 | The sentence means | Use | Instead of |
 |---|---|---|
-| An object has a label, annotation, taint, or field | has, sets | The synced copy carries the scope term. |
+| An object has a label, annotation, taint, or field | has | The synced copy carries the scope term. |
 | A field, Secret, or value holds data | contains, stores | `vcluster.loft.sh/object-namespace` carries the original namespace. |
 | A metric series or log line has a label or field | has, includes | These log lines carry a `reason` field. |
-| An image or package ships a component | includes, ships | the `kine` binary carried by the stock distro image |
+| An image or package ships a component | includes, ships | Earlier distro images carry a `kine` build without GSSAPI. |
 | Something identifies or indicates something | identifies, shows, indicates | Neither carries tenant identity. |
-| Someone performs a procedure ("carry out") | do, run, perform, complete | the page that carries it out |
+| Someone or something performs a procedure ("carry out") | do, run, perform, complete | An audit policy should be in place for the auditing to be carried out. |
+| A page covers a procedure ("carry out") | describes, documents, covers | the page that carries it out |
 | A setting persists or moves ("carry over") | persist, stay, copy, apply to | Settings carry over to the new version. |
 
 Rewritten:
