@@ -110,9 +110,10 @@ that says what the relationship actually is.
 | A metric series or log line has a label or field | has, includes | These log lines carry a `reason` field. |
 | An image or package ships a component | includes, ships | Earlier distro images carry a `kine` build without GSSAPI. |
 | Something identifies or indicates something | identifies, shows, indicates | Neither carries tenant identity. |
+| A machine or server runs a cluster's control plane | hosts, runs | Its server carries that cluster's own control plane. |
+| A role or group gives permissions | grants, includes | `loft-management-admin` carries full management rights. |
 | Someone or something performs a procedure ("carry out") | do, run, perform, complete | An audit policy should be in place for the auditing to be carried out. |
 | A page covers a procedure ("carry out") | describes, documents, covers | the page that carries it out |
-| A setting persists or moves ("carry over") | persist, stay, copy, apply to | Settings carry over to the new version. |
 
 Rewritten:
 
@@ -123,7 +124,8 @@ Rewritten:
 
 Keep "carry" when it is the established technical term for moving data, usually
 networking: a trunk port carries tagged VLAN traffic, a tunnel carries encrypted traffic.
-Also keep it inside quoted UI text, API names, and code.
+Keep the phrasal verb "carry over" too, as in "settings carry over to tenant users": the
+alternatives read worse. Also keep it inside quoted UI text, API names, and code.
 
 The `Loft.carry` Vale rule flags each use at `suggestion` level. Suggestions are below the
 repo's `MinAlertLevel = warning`, so the rule never fails CI and doesn't show in a default
