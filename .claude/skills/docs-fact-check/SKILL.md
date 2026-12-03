@@ -149,7 +149,9 @@ confirmed you read the right ref.
    normalize capitalization or punctuation to match the surrounding sentence.
 4. Check the tests. They often state the edge behavior the implementation
    leaves implicit, and they're where "what happens if it's already set" is
-   usually answered.
+   usually answered. Edge behavior you find this way goes in your report, not
+   into a suggested addition to the page. See "Verified isn't the same as
+   publishable".
 5. **A grep hit is not proof.** Finding the string somewhere in the source tells
    you it exists, not that it plays the role the page claims. A nav path of
    `Tenant Management > Cluster Templates` matched for years because "tenant"
@@ -167,7 +169,7 @@ confirmed you read the right ref.
    license tier, a flag that only exists on one distribution. Ask which states the
    page's reader can be in, then check the claim holds in each. Static analysis
    is blind here, so this is where a human-read page beats a script.
-5. If you check rendered output on a deploy preview instead of source, put
+8. If you check rendered output on a deploy preview instead of source, put
    `/next/` after the route base, as in `/docs/platform/next/...`. A bare
    `/docs/platform/...` preview URL serves the released version, not the branch,
    so the page you are checking is not the page you are looking at.
@@ -225,6 +227,20 @@ into the docs. Keep the evidence and the page apart.
   suggest shouldn't add them.
 - **Fix a wrong claim with the outcome.** When a claim is wrong, the correction is
   the behavior the reader sees, not an account of the code path that produces it.
+- **Correct at about the original length.** A suggested correction replaces the
+  claim. It doesn't append a clause for every condition the source revealed.
+  State the common case plainly. Each extra condition goes through the
+  edge-case test in "Repeat on Purpose" in the writer skill's
+  `references/style-guide.md`, and only the ones that pass reach the
+  suggestion. If the correct behavior can't be stated in about the same space,
+  say so in the report and leave the wording to the author.
+- **Edge behavior stays in the report.** Branches, defaults, and "if it already
+  exists" cases you check are evidence for a verdict. Report what you found.
+  Don't propose adding it to the page unless it passes the edge-case test, and
+  then say which condition it meets. If the source shows the product falls
+  short of something the page promises, report the claim as wrong. The fix is
+  usually to narrow the promise, not to add a limitations note. See "Correct
+  doesn't mean promised" for the question to ask Engineering.
 - **Correct doesn't mean promised.** Behavior in the source isn't automatically a
   supported contract. A race, a fallback, or an edge case the code tolerates may
   be a bug Engineering plans to fix. When a page documents behavior like that,
@@ -233,9 +249,10 @@ into the docs. Keep the evidence and the page apart.
   promises, the question for Engineering is how to word it and what readers
   should do, not whether to leave it out.
 - **Hand depth questions to `docs-review`.** A claim can be correct and still be
-  implementation detail the reader doesn't need. Note it in your report and leave
-  the keep, summarize, move, or cut decision to the depth and placement check in
-  `docs-review`.
+  implementation detail the reader doesn't need, or a fact the page already
+  states elsewhere. Note it in your report, including any fact you saw stated
+  more than once, and leave the keep, summarize, move, or cut decision to the
+  depth and placement check in `docs-review/references/depth-and-placement.md`.
 
 ## Reporting
 

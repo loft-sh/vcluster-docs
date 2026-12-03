@@ -35,6 +35,8 @@ lands, not as a rule that every page must be exactly one type.
 The feature template is a deliberate mix of concept and task, because it's
 the first draft an engineer writes for a new feature. When a feature page
 outgrows one page, split it along these types instead of adding sections.
+To decide the pages, build a reader map. See
+[plan-pages.md](../plan-pages.md).
 
 ### Where reference pages go
 
