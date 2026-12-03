@@ -11,6 +11,7 @@ toc_max_heading_level: 3
 import Flow, {Step} from "@site/src/components/Flow";
 import FeatureTable from '@site/src/components/FeatureTable';
 import KubeVirtNodeProvisioningFlow from '@site/static/media/diagrams/kubevirt-node-provisioning-flow.svg';
+import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
 
 <FeatureTable names="auto-nodes-kubevirt" />
 
@@ -298,6 +299,48 @@ nodeTypes:
     spec:
       # ... (full, self-contained VirtualMachine spec)
 ```
+
+### Nested virtualization on AMD hosts
+
+The platform turns off nested virtualization on AMD hosts in every VM that it creates. It adds this entry to `spec.template.spec.domain.cpu.features`:
+
+```yaml
+- name: svm
+  policy: disable
+```
+
+VMs of different tenants can run on the same KubeVirt host. A VM that runs its own VMs can make a shared AMD host fail. For this reason, a node type can't turn nested virtualization back on. If a template sets `svm`, the platform replaces that entry. Other CPU features in the template stay.
+
+The setting applies when the platform creates a VM. VMs that exist before the upgrade keep their CPU settings. To apply the setting to an existing VM, replace its NodeClaim. Replacing a NodeClaim deletes the VM and removes its node from the cluster, so the pods on that node reschedule.
+
+To check whether a VM has the setting, run the following command against the cluster that runs KubeVirt. Each VM has the same name as its NodeClaim. For its namespace, see [Choose where VirtualMachines are created](#choose-where-virtualmachines-are-created).
+
+<InterpolatedCodeBlock
+  code={"kubectl get virtualmachines [[VAR:NODECLAIM_NAME:my-nodeclaim]] -n [[VAR:VM_NAMESPACE:vcluster-platform]] -o jsonpath='{.spec.template.spec.domain.cpu.features}'"}
+  language="bash"
+/>
+
+The output includes `{"name":"svm","policy":"disable"}`.
+
+:::warning Set the architecture on arm64 KubeVirt hosts
+On arm64 hosts, a VM whose CPU features list `svm` fails to start. The platform adds the entry unless the template sets `spec.template.spec.architecture` to a value other than `amd64`. KubeVirt applies its default architecture only after the VM is created, so the platform can't detect arm64 hosts on its own. Without the field, new VMs on arm64 hosts fail to start after the upgrade.
+
+Set the field in each node type that runs on arm64 hosts:
+
+```yaml
+nodeTypes:
+- name: "arm64-node"
+  maxCapacity: 5
+  displayName: "Arm64 Node (KubeVirt)"
+  mergeVirtualMachineTemplate:
+    spec:
+      template:
+        spec:
+          architecture: arm64
+```
+
+If all your node types run on arm64 hosts, set the field once in the provider's base `virtualMachineTemplate` instead. A node type that [replaces the entire template](#replace-the-entire-template) needs the field in its own template.
+:::
 
 ## Example: vCluster with static KubeVirt node
 
