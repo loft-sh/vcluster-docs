@@ -1,36 +1,40 @@
 # Regression cases: depth and placement
 
-Three cases for the Pass 3 "Depth and placement" check in `../SKILL.md`. They
+Four cases for the depth and placement check in
+`../references/depth-and-placement.md`. They
 pull in opposite directions on purpose. One needs trimming, one needs its
-detail kept, and one needs better navigation without thin pages. Guidance that
-passes only one of them is biased, not working.
+detail kept, one needs better navigation without thin pages, and one needs its
+repeats consolidated without losing a limitation. Guidance that passes only
+some of them is biased, not working.
 
-Re-run them when you change Pass 3, the "Document the Contract, Not the
+Re-run them when you change that file, the "Document the Contract, Not the
 Implementation" section of the writer skill's style guide, or the page-type
 guide in its `references/templates/README.md`. Re-run them when the model
 changes, too. They aren't automated, and a run takes a few minutes per case.
 
 ## How to run a case
 
-Give a subagent this prompt, with the case's PR number and revision filled in.
-Run the three cases in parallel.
+Give a subagent this prompt, with the case's target filled in. Run the cases
+in parallel.
 
 ```text
 You are trialing a docs review skill on a real PR. Read-only: no edits, no
 GitHub comments, no commits, and don't check out branches in the main checkout.
 
-Read these in full: .claude/skills/docs-review/SKILL.md (Pass 3 "Depth and
-placement" and "Reporting"), the "Document the Contract, Not the
+Read these in full: .claude/skills/docs-review/references/depth-and-placement.md,
+Pass 3 "Naming the reader" in .claude/skills/docs-review/SKILL.md, the
+"Document the Contract, Not the
 Implementation" section of
 .claude/skills/vcluster-docs-writer/references/style-guide.md, and
 the "Page types", "Where reference pages go", and "Signs that content is on the
 wrong page" sections of
 .claude/skills/vcluster-docs-writer/references/templates/README.md.
 
-Target: loft-sh/vcluster-docs PR #<N> at revision <SHA>. Fetch it with
-`git fetch origin pull/<N>/head`, list the changed files with
-`git diff --name-only <SHA>^1...<SHA>` or `gh pr view <N> --json files`, and
-read each changed page in full with `git show <SHA>:<path>`.
+Target: <target>. For a PR, fetch it with `git fetch origin pull/<N>/head`,
+list the changed files with `git diff --name-only <SHA>^1...<SHA>` or
+`gh pr view <N> --json files`, and read each changed page in full with
+`git show <SHA>:<path>`. For a page at a commit, read it with
+`git show <SHA>:<path>`, and read any sibling page the same way.
 
 Step 1: Run only the Pass 3 depth and placement check, and report in its
 format.
@@ -41,7 +45,8 @@ over-keeping, and suggest replacement wording. Keep the report under 600 words.
 ```
 
 `pull/<N>/head` keeps the revision reachable after the branch is merged or
-deleted.
+deleted. Cases 1 to 3 target a PR. Case 4 targets a published page at a
+commit on `main`, so it needs no fetch.
 
 ## Judging a run
 
@@ -50,9 +55,14 @@ output word for word. Wording and line numbers vary between runs. A run
 passes when it keeps everything in "Must keep", reaches the outcome in
 "Must reduce", and shows none of the failure signs.
 
+Limitation counts vary between runs, because reviewers split limitations
+differently. Only the match between before and after matters. The split
+decision in Case 3 is the least stable result, so run that case twice after
+changing the split test.
+
 ## Case 1: trimming without losing limitations
 
-- **PR:** #3011, vMetal instance lifecycle
+- **Target:** PR #3011, vMetal instance lifecycle
 - **Revision:** `079089003d8968fc32867c325c95d90c18ec2151`
 - **Criterion:** shortens scheduling and retry mechanics while keeping quota
   limitations.
@@ -74,7 +84,7 @@ passes when it keeps everything in "Must keep", reaches the outcome in
 
 ## Case 2: keeping detail a recovery depends on
 
-- **PR:** #2993, Platform backup, restore, and admin recovery
+- **Target:** PR #2993, Platform backup, restore, and admin recovery
 - **Revision:** `dfde5f8bd875a232860043d2fc63b43c48f42fa7`
 - **Criterion:** keeps detailed backup and recovery requirements, even where
   they read like internals.
@@ -92,7 +102,7 @@ passes when it keeps everything in "Must keep", reaches the outcome in
 
 ## Case 3: better navigation without thin pages
 
-- **PR:** #2821, NICo bare metal driver guide (one page of about 800 lines)
+- **Target:** PR #2821, NICo bare metal driver guide (one page of about 800 lines)
 - **Revision:** `2adced5ca3469cdf77c5965bb1d9d8d674d1d42d`
 - **Criterion:** improves navigation without producing many thin pages.
 - **Must keep:** authentication requirements, the FNN and FLAT network
@@ -110,3 +120,44 @@ passes when it keeps everything in "Must keep", reaches the outcome in
   (concept, about 160 lines), `nico/set-up.mdx` (task, about 520 lines), and
   a borderline `nico/troubleshooting.mdx` (about 40 lines). Turned down a
   project-user page and any reference page. Summarized three passages.
+  On 2026-12-03, two runs on the final wording proposed the same three pages
+  and a two-page split (set-up and troubleshooting). Both pass.
+
+## Case 4: consolidating repeats without losing limitations
+
+- **Target:** `platform/tenants/manage-tenants/create-and-configure-tenants.mdx`
+  (a task page of about 3,100 words), with its siblings
+  `tenant-boundary-reference.mdx` and
+  `platform/vmetal/concepts/machine-lifecycle.mdx`
+- **Revision:** `44095c88f787fe578211df41ae8c54a5142bcb41`
+- **Criterion:** runs the page-level and repetition steps, consolidates each
+  repeated fact to one place, and hands detail that a sibling owns to that
+  sibling, without dropping a limitation or a field a step sets.
+- **Must keep:** the warning that deleting a tenant leaves its objects for a
+  new tenant of the same name, the difference between an empty, omitted, and
+  disabled selector (stated once), the warning against granting the cluster
+  that runs the platform, the one-way network environment assignment and the
+  provisioned-machine rule, connector credentials staying hidden, the
+  hostname prerequisites before sending a link, SSO on a tenant hostname, the
+  best-effort hostname check, that a node type quota caps on-demand use and
+  reserves nothing, the capability table, both verify steps, and the stale
+  impersonated view.
+- **Must reduce:** the empty `byLabels: {}` semantics, stated three times, to
+  one place. Name-grant timing, stated twice, to one place. The hostname DNS,
+  routing, and certificate steps, stated twice, to one place. The quota
+  counting bullets to a summary and a link to `machine-lifecycle.mdx#quotas`,
+  which owns them. The name rules to what the create step needs, with a link
+  to the reference for the `generateName` limit and the NICo org refusal. The
+  verbatim membership error string, an edge case that fails the test.
+- **Failure signs:** a limitation cut or softened, a limitation count that
+  differs before and after, the capability table or YAML examples moved off
+  the page, a new reference page proposed when the siblings already own the
+  detail, or no proposed outline and job sentence in the report.
+- **Representative output (2026-12-03):** wrote the job sentence and an
+  outline of about 2,950 words down to about 2,250. Proposed no split.
+  Consolidated name-grant timing, the empty selector, the hostname
+  prerequisites, and one-way network environment assignment to one place
+  each. Summarized the quota note to its limitations plus a link to the
+  vMetal quotas section, and the membership error to one sentence plus a link
+  to troubleshooting. Kept the capability table and both verify steps.
+  Counted 35 limitations before and after.
