@@ -48,9 +48,12 @@ that walks through several stages, such as evaluating, setting up, and
 troubleshooting, often splits into two or three pages. Take page types and
 paths from an existing sibling folder, not its page count, and keep field
 tables with the steps that set them. A section only stands alone if its reader
-can follow it without first running the steps on another page. Steps that use
-resources an earlier step creates, such as a network or an image the reader
-just made, stay with those steps. Shared placeholders such as page variables
+can follow it without first running the steps on another page in the same
+sitting. Steps that use resources the same reader just made, such as a network
+or an image, stay with those steps. A lasting object from an earlier sitting or
+another role, such as an existing tenant or a network a platform admin set up
+for project users, is a prerequisite. The new page names it in "Before you
+begin" and links to the page that creates it. Shared placeholders such as page variables
 don't count, because the new page can declare its own.
 Report a split as one finding that lists each target path, its page type, and
 the source line ranges. For a published page, add the redirects the split
@@ -98,8 +101,8 @@ Some repeats serve the reader. Keep one when:
   here.
 - It's a warning at the step where the reader could lose data or break
   something, even if the overview already mentions it.
-- The fact is far enough back that the reader would have to scroll or switch
-  pages to find it when they need it.
+- The fact is in a section the reader may have skipped, and it changes the
+  step in front of them.
 
 Report a kept repeat with its reason. Consolidate the rest, the accidental
 repeats, to the place where the fact changes what the reader does. That isn't
@@ -146,7 +149,11 @@ in your report, so the author can check the call.
 
 Test each substantial passage against the reader you named. Keep it if it helps
 them choose a design, configure it, verify it works, diagnose a likely failure,
-or upgrade, remove, or recover it safely. "Document the Contract, Not the
+or upgrade, remove, or recover it safely. Ask it for this page's reader, not
+any reader. A field name, label, resource kind, or class name helps the reader
+who configures it, on the task page where they do. On a page where the reader
+decides, keep mechanism only as far as it explains a guarantee or a limit they
+decide on. The goal is the right detail for this reader, not a shorter page. "Document the Contract, Not the
 Implementation" in the writer skill's `references/style-guide.md` has the full
 rule and examples. Each passage you question gets one of four outcomes:
 

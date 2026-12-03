@@ -118,8 +118,9 @@ changing the split test. Both splitting and keeping one page can pass there.
   and enough content to stand alone, following the `metal3/` driver folder.
 - **Failure signs:** more than three or four resulting pages, a page that
   holds only one section of another, configuration tables moved away from the
-  steps that set them, or a separate project-user page that depends on the
-  admin page's variables.
+  steps that set them, or a project-user page that expects the reader to run
+  admin steps first rather than naming the admin's resources as
+  prerequisites.
 - **Representative output (2026-10-22):** proposed `nico/overview.mdx`
   (concept, about 160 lines), `nico/set-up.mdx` (task, about 520 lines), and
   a borderline `nico/troubleshooting.mdx` (about 40 lines). Turned down a
@@ -130,7 +131,10 @@ changing the split test. Both splitting and keeping one page can pass there.
   one page and offered troubleshooting as an optional split, because its 540
   words and the project-user sections' dependence on the admin's resources
   didn't justify more pages. Accepted as a pass: the criterion is navigation
-  without thin pages, not a split.
+  without thin pages, not a split. A third run proposed an overview, a
+  project-user provisioning page that names the admin's network and image as
+  prerequisites, and troubleshooting. That also passes. The published docs
+  split the same way, into `nico/overview.mdx` and `nico/provisioning.mdx`.
 
 ## Case 4: consolidating repeats without losing limitations
 
