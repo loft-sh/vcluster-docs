@@ -111,7 +111,8 @@ step, where correct behavior would otherwise look like a failure. Replace the ot
 mentions with a link, or drop them when the first mention is in the same
 section. When a whole chunk, such as prerequisites, a procedure, or a warning,
 appears by hand on several pages that each need it, suggest moving it to a
-fragment in `_fragments/` so the copies stay in step.
+fragment in `_fragments/` so the copies stay in step. See "Repeat on Purpose"
+in the writer skill's `references/style-guide.md`.
 
 When a page has several limitations, put each where the reader makes the
 decision it affects, and state its detail once. A page that evaluators also
@@ -198,15 +199,11 @@ and "retries automatically" is enough. Keep an interval when it changes an
 operational decision, such as how long to wait before stepping in, or how much
 load the retries put on an external API.
 
-**Edge cases.** An edge case is behavior off the path the page describes, such
-as an unusual input, a rare failure, or an interaction between two settings.
-Keep one in prose only when at least one of these is true:
-
-- It can lose data or weaken tenant isolation.
-- The reader is likely to hit it while following this page.
-- Correct behavior would otherwise look like a failure.
-- A failure would otherwise look like success, such as a backup that reports
-  success while it's incomplete.
+**Edge cases.** Apply the edge-case test in "Repeat on Purpose" in the writer
+skill's `references/style-guide.md`. Writers apply the same test while
+drafting, so the definition and its conditions live there. Keep an edge case
+in prose only when it meets at least one condition, and name the condition in
+your finding.
 
 Otherwise, move it to a surface the reader scans when something goes wrong,
 such as a status reasons table or a troubleshooting page, or cut it. For
@@ -288,5 +285,6 @@ Engineering", so the author can send them on as a group.
 
 ## Changing this check
 
-When you change this file, re-run the regression cases in
+When you change this file, or the "Repeat on Purpose" section of the writer
+skill's `references/style-guide.md`, re-run the regression cases in
 `../evals/depth-placement.md`.
