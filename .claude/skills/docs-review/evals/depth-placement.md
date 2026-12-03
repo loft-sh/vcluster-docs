@@ -8,9 +8,9 @@ repeats consolidated without losing a limitation. Guidance that passes only
 some of them is biased, not working.
 
 Re-run them when you change that file, the "Document the Contract, Not the
-Implementation" section of the writer skill's style guide, or the page-type
-guide in its `references/templates/README.md`. Re-run them when the model
-changes, too. They aren't automated, and a run takes a few minutes per case.
+Implementation" or "Repeat on Purpose" sections of the writer skill's style
+guide, or the page-type guide in its `references/templates/README.md`. Re-run
+them when the model changes, too. They aren't automated, and a run takes a few minutes per case.
 
 ## How to run a case
 
@@ -23,9 +23,8 @@ GitHub comments, no commits, and don't check out branches in the main checkout.
 
 Read these in full: .claude/skills/docs-review/references/depth-and-placement.md,
 Pass 3 "Naming the reader" in .claude/skills/docs-review/SKILL.md, the
-"Document the Contract, Not the
-Implementation" section of
-.claude/skills/vcluster-docs-writer/references/style-guide.md, and
+"Document the Contract, Not the Implementation" and "Repeat on Purpose"
+sections of .claude/skills/vcluster-docs-writer/references/style-guide.md, and
 the "Page types", "Where reference pages go", and "Signs that content is on the
 wrong page" sections of
 .claude/skills/vcluster-docs-writer/references/templates/README.md.

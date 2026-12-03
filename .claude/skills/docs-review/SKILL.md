@@ -294,7 +294,9 @@ read in order, so an agent given only the diff will miss the caveat that arrives
 three sections too late. Hand it the full file. The same goes for the first two
 steps of the depth check, because the page's job and its repeated facts only
 show across the whole page. Give the Pass 3 subagent
-`references/depth-and-placement.md` as well.
+`references/depth-and-placement.md` as well, and the "Repeat on Purpose"
+section of the writer skill's `references/style-guide.md`, which holds the
+edge-case test.
 
 If you also delegate the accuracy gate, see the delegating note in
 `docs-fact-check`. Subagents scope themselves to `main` unless told otherwise,
