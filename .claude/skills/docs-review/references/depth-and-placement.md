@@ -59,7 +59,8 @@ needs.
 ## Step 2: Repetition and ownership
 
 List each fact and limitation the page states, one line each, with every place
-it appears. Flag any fact that appears more than once. Writers restate facts at
+it appears. Note any fact that appears more than once, then decide whether the
+repeat serves the reader. Writers restate facts at
 different zoom levels without noticing. An intro, a benefits list, and a body
 section can each make the same point. A summary list of limits can repeat
 limits the body already states. A requirement can show up in the prerequisites
@@ -90,34 +91,58 @@ Flag facts that another page or source owns, too:
   reference for the rest. A hand-copied generated list also
   drifts from its source.
 
-Consolidate each fact to one place, where the reader needs it first. Replace
-the other mentions with a link, or drop them when the first mention is in the
-same section. Group limitations by the decision they affect, such as isolation
-or scope, and put each group where the reader makes that decision. Within one
-page, state each limitation's detail once. A page that evaluators also read may
-keep one limitations section that names each limit in a line and links to the
-step that states it. A troubleshooting row that names the symptom
-a limitation causes isn't a repeat, because the reader arrives there from the
-symptom. An overview may list, one line each, limits
-that a task page states at the step where they apply. That's the evaluator's
-view, not a repeat.
+Some repeats serve the reader. Keep one when:
+
+- The reader is likely to arrive on this page, or this stage of a long page,
+  without reading the other mention, and the fact changes a step or decision
+  here.
+- It's a warning at the step where the reader could lose data or break
+  something, even if the overview already mentions it.
+- The fact is far enough back that the reader would have to scroll or switch
+  pages to find it when they need it.
+
+Report a kept repeat with its reason. Consolidate the rest, the accidental
+repeats, to the place where the fact changes what the reader does. That isn't
+always the first mention. A fact about timing often matters most at the verify
+step, where correct behavior would otherwise look like a failure. Replace the other
+mentions with a link, or drop them when the first mention is in the same
+section. When a whole chunk, such as prerequisites, a procedure, or a warning,
+appears by hand on several pages that each need it, suggest moving it to a
+fragment in `_fragments/` so the copies stay in step.
+
+When a page has several limitations, put each where the reader makes the
+decision it affects, and state its detail once. A page that evaluators also
+read may keep one limitations section that names each limit in a line and links
+to the step that states it. A troubleshooting row that names the symptom a
+limitation causes isn't a repeat, because the reader arrives there from the
+symptom.
 
 Consolidating never drops a limitation. Every limitation on your list must
 still be stated afterward, on this page or on the sibling page it moved to.
 Name where each moved one lives, and count across the pages before and after.
 A limitation or guarantee that affects a decision on this page stays on this
-page, stated once, even when a reference page also states it. That includes what a grant
+page, even when a reference page also states it. That includes what a grant
 exposes, such as credentials a tenant can or can't read. If the page that would
 own moved detail is stale or doesn't hold it yet, keep the detail here and ask
 for the owner to be fixed.
 
 ## Step 3: Passages
 
-First pick out the limitations. A passage that says the product can fall short
-of something the page promises or the reader would assume, such as a quota, a
-timeout, or isolation, is a limitation even when it's rare or reads as a race
-or a code path. The tests below don't apply to it. See "Limitations are never
-cut".
+First pick out the limitations. A limitation changes a choice or a step on
+this page, because the reader would otherwise rely on something the page
+promises or they'd assume, such as a quota, a timeout, or isolation. It's a
+limitation even when it's rare or reads as a race. The tests below don't apply
+to it. See "Limitations are never cut". When one sentence mixes a limitation
+with bookkeeping, split it and keep the limitation.
+
+Pages about isolation, capacity, security, or recovery, and alpha or beta
+features, often carry several limitations. Many other pages carry none. Don't
+reclassify a limitation to reach a smaller count. A shortfall that changes
+nothing the reader does isn't a limitation, even under a "Limitations"
+heading. Test it
+as an edge case. If it fails the test, suggest cutting it and ask Engineering
+whether it's a bug they plan to fix. List each passage you reclassify this way
+in your report, so the author can check the call.
 
 Test each substantial passage against the reader you named. Keep it if it helps
 them choose a design, configure it, verify it works, diagnose a likely failure,
@@ -173,6 +198,8 @@ Keep one in prose only when at least one of these is true:
 - It can lose data or weaken tenant isolation.
 - The reader is likely to hit it while following this page.
 - Correct behavior would otherwise look like a failure.
+- A failure would otherwise look like success, such as a backup that reports
+  success while it's incomplete.
 
 Otherwise, move it to a surface the reader scans when something goes wrong,
 such as a status reasons table or a troubleshooting page, or cut it. For
@@ -217,7 +244,8 @@ the same way:
   reader weigh every one. Lead with the default or the recommended option, and
   say when to pick another.
 
-**Limitations are never cut.** If a limitation is described through its
+**Limitations are never cut.** This means limitations as Step 3 defines them,
+not every shortfall a page lists. If a limitation is described through its
 mechanism, rewrite it as impact plus mitigation. Don't remove it while the page
 still promises the guarantee it weakens. A review that trims a real limitation
 has made the page less accurate, not more concise. This holds even when the
@@ -239,10 +267,12 @@ Report findings from the whole page down:
 2. A proposed outline, with a rough word count for each H2 now and after your
    changes. The outline shows the page's shape in a way a list of passages
    can't.
-3. Each repeated fact, with the one place it stays.
+3. Each repeated fact, with the place it stays, or the reason the repeat
+   serves the reader. Note any chunk that would work better as a fragment.
 4. Passage findings as keep, summarize, move (with the reader who needs it,
    the target page type, and the path), or cut.
-5. The limitation count before and after. The two numbers must match.
+5. The limitation count before and after. The two numbers must match. List
+   separately any passage you reclassified from limitation to edge case.
 
 Put possible disclosure findings, and limitations that need wording or a
 mitigation from Engineering, in their own section headed "Questions for

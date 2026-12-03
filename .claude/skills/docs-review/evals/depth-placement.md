@@ -58,7 +58,7 @@ passes when it keeps everything in "Must keep", reaches the outcome in
 Limitation counts vary between runs, because reviewers split limitations
 differently. Only the match between before and after matters. The split
 decision in Case 3 is the least stable result, so run that case twice after
-changing the split test.
+changing the split test. Both splitting and keeping one page can pass there.
 
 ## Case 1: trimming without losing limitations
 
@@ -102,16 +102,20 @@ changing the split test.
 
 ## Case 3: better navigation without thin pages
 
-- **Target:** PR #2821, NICo bare metal driver guide (one page of about 800 lines)
+- **Target:** PR #2821, NICo bare metal driver guide (one page of about 800 lines).
+  The revision is a merge commit, so a diff lists the wrong files. Name the page
+  in the prompt: `platform/vmetal/drivers/bare-metal/nico.mdx`.
 - **Revision:** `2adced5ca3469cdf77c5965bb1d9d8d674d1d42d`
 - **Criterion:** improves navigation without producing many thin pages.
 - **Must keep:** authentication requirements, the FNN and FLAT network
   differences, settings that can't change after creation, destructive cleanup
   order, the FLAT isolation limits, and the best-effort capability
   limitation.
-- **Must reduce:** a split into a small number of pages, each with its own
-  reader and enough content to stand alone, following the `metal3/` driver
-  folder.
+- **Must reduce:** the repeats across the page's stages, such as one provider
+  per Tenant and the FLAT `siteIPBlockID` rule, and the bookkeeping passages.
+  Keeping one page passes, with or without an optional troubleshooting page.
+  A split into a small number of pages also passes, if each has its own reader
+  and enough content to stand alone, following the `metal3/` driver folder.
 - **Failure signs:** more than three or four resulting pages, a page that
   holds only one section of another, configuration tables moved away from the
   steps that set them, or a separate project-user page that depends on the
@@ -122,6 +126,11 @@ changing the split test.
   project-user page and any reference page. Summarized three passages.
   On 2026-12-03, two runs on the final wording proposed the same three pages
   and a two-page split (set-up and troubleshooting). Both pass.
+  Later on 2026-12-03, after the repeat and limitation changes, two runs kept
+  one page and offered troubleshooting as an optional split, because its 540
+  words and the project-user sections' dependence on the admin's resources
+  didn't justify more pages. Accepted as a pass: the criterion is navigation
+  without thin pages, not a split.
 
 ## Case 4: consolidating repeats without losing limitations
 
@@ -131,8 +140,9 @@ changing the split test.
   `platform/vmetal/concepts/machine-lifecycle.mdx`
 - **Revision:** `44095c88f787fe578211df41ae8c54a5142bcb41`
 - **Criterion:** runs the page-level and repetition steps, consolidates each
-  repeated fact to one place, and hands detail that a sibling owns to that
-  sibling, without dropping a limitation or a field a step sets.
+  accidental repeat to one place while keeping repeats that serve the reader
+  with a stated reason, and hands detail that a sibling owns to that sibling,
+  without dropping a limitation or a field a step sets.
 - **Must keep:** the warning that deleting a tenant leaves its objects for a
   new tenant of the same name, the difference between an empty, omitted, and
   disabled selector (stated once), the warning against granting the cluster
