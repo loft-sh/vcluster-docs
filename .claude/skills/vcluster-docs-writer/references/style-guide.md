@@ -97,6 +97,44 @@ Vale keeps flagging it, don't hand-edit around individual warnings; scope `Googl
 glob matches the file's **current** name: a page rename after the override was added leaves
 a dead glob that silently stops applying, and the warnings resurface with no obvious cause.
 
+## Word Choice: "carry"
+
+"Carry" and "carries" are vague verbs. They often stand in for a more exact verb: an object
+*has* a label, a field *contains* a value, a page *describes* a procedure. Choose the verb
+that says what the relationship actually is.
+
+| The sentence means | Use | Instead of |
+|---|---|---|
+| An object has a label, annotation, taint, or field | has | The synced copy carries the scope term. |
+| A field, Secret, or value holds data | contains, stores | `vcluster.loft.sh/object-namespace` carries the original namespace. |
+| A metric series or log line has a label or field | has, includes | These log lines carry a `reason` field. |
+| An image or package ships a component | includes, ships | Earlier distro images carry a `kine` build without GSSAPI. |
+| Something identifies or indicates something | identifies, shows, indicates | Neither carries tenant identity. |
+| A machine or server runs a cluster's control plane | hosts, runs | Its server carries that cluster's own control plane. |
+| A role or group gives permissions | grants, includes | `loft-management-admin` carries full management rights. |
+| Someone or something performs a procedure ("carry out") | do, run, perform, complete | An audit policy should be in place for the auditing to be carried out. |
+| A page covers a procedure ("carry out") | describes, documents, covers | the page that carries it out |
+
+Rewritten:
+
+- **Do Not**: Tenant workload nodes carry a dedicated label and taint.
+- **Do**: Tenant workload nodes have a dedicated label and taint.
+- **Do Not**: The data source carries no password.
+- **Do**: The data source contains no password.
+
+Keep "carry" when it is the established technical term for moving data, usually
+networking: a trunk port carries tagged VLAN traffic, a tunnel carries encrypted traffic.
+Keep the phrasal verb "carry over" too, as in "settings carry over to tenant users": the
+alternatives read worse. Also keep it inside quoted UI text, API names, and code.
+
+The `Loft.carry` Vale rule flags each use at `suggestion` level. Suggestions are below the
+repo's `MinAlertLevel = warning`, so the rule never fails CI and doesn't show in a default
+run. To see these hits while writing or reviewing a page, run:
+
+```bash
+vale --minAlertLevel suggestion path/to/page.mdx
+```
+
 ## Oxford Comma
 
 Use the Oxford comma (serial comma) before the last item when listing 3 or more items in a sentence.
