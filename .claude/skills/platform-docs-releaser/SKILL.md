@@ -274,7 +274,8 @@ User performs:
 2. Review enterprise/pro tags (manual)
 3. Update support dates AND the Default vCluster Version column in platform-specific supported versions file (`docs/_partials/platform_supported_versions.mdx`)
 4. Update compatibility matrix
-5. Run hurl tests after PR deployed
+5. Check `docs/lifecycle.mdx` (Release lifecycle). Its table renders from both supported-versions partials, so step 3 updates it. Only the hand-written prose examples need checking
+6. Run hurl tests after PR deployed
 
 If build errors occur: Reference CLAUDE.md for link resolution rules and broken link debugging.
 
