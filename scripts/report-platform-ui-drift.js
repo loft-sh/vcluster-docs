@@ -15,6 +15,7 @@ const glob = require('glob');
 
 const DOC_COMPONENTS = ['Button', 'Label', 'NavStep', 'Field', 'Input'];
 const UI_TEXT_PROPS = [
+  'addLabel',
   'aria-label',
   'description',
   'displayName',
@@ -613,4 +614,10 @@ function main() {
   printReport(report);
 }
 
-main();
+module.exports = {
+  extractUiTextProps,
+};
+
+if (require.main === module) {
+  main();
+}

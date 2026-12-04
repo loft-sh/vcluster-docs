@@ -178,7 +178,7 @@ finding is real or a false positive — see above.
 # Text in JSX children (most reliable)
 grep -r "Button text or label" ../loft-enterprise/ui/src --include="*.tsx" | grep -v "spec\|test\|//"
 
-# Text in JSX props (label=, title=, placeholder=, submitLabel=)
+# Text in JSX props (label=, title=, placeholder=, submitLabel=, addLabel=)
 grep -r 'label="Button text"' ../loft-enterprise/ui/src --include="*.tsx" | grep -v "spec\|test"
 ```
 
