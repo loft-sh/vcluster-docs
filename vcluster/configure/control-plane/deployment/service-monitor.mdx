@@ -14,6 +14,55 @@ Enable `serviceMonitor` when you are using the [Prometheus Operator](https://pro
 
 When enabled, vCluster exposes metrics over HTTPS at a `/metrics` endpoint.
 
+## Grant the scraper access to the metrics Secret
+
+vCluster publishes the scrape credentials in the `vc-<name>-metrics` Secret, in the cluster's namespace on the control plane cluster.
+Grant read access to that Secret only, to the component that reads the credentials. For the Prometheus Operator, that's the operator's ServiceAccount.
+
+:::warning
+Don't grant access to every Secret in the namespace. The `vc-<name>` Secret holds the administrator credentials.
+:::
+
+```yaml title="metrics-secret-reader.yaml"
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: metrics-secret-reader
+  namespace: my-cluster
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["vc-my-cluster-metrics"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: metrics-secret-reader
+  namespace: my-cluster
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: metrics-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: prometheus-operator
+    namespace: monitoring
+```
+
+Then start the Prometheus Operator with a field selector for the Secret:
+
+```bash
+--namespaces=my-cluster
+--secret-field-selector=metadata.name=vc-my-cluster-metrics
+```
+
+## Upgrade from client certificate scraping
+
+1. Grant the scraper access to `vc-<name>-metrics`, as shown in [Grant the scraper access to the metrics Secret](#grant-the-scraper-access-to-the-metrics-secret).
+2. Remove the scraper's access to `vc-<name>`.
+3. If you set `rbac.role.overwriteRules` or set `rbac.role.enabled` to `false`, add a rule for `monitoring.coreos.com` `servicemonitors` with the `get`, `list`, `watch`, `create`, `update`, `patch`, and `delete` verbs to the vCluster Role.
+
 ## Set the scrape interval
 
 `controlPlane.serviceMonitor.interval` sets how often Prometheus scrapes every endpoint in the service monitor. The default is `30s`. Use a longer interval to reduce load on Prometheus when it monitors many clusters, or a shorter one for finer-grained data.
