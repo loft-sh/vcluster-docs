@@ -1,5 +1,5 @@
 /*
- * DocSearch crawler template for https://vcluster.com/docs
+ * DocSearch crawler template for https://www.vcluster.com/docs
  *
  * Apply this in the Algolia crawler editor. After changing
  * `initialIndexSettings`, delete the existing index and trigger a fresh crawl
@@ -11,18 +11,15 @@ new Crawler({
   apiKey: "YOUR_API_KEY",
   rateLimit: 8,
   maxDepth: 10,
-  // vnode.com 301-redirects apex → www; vmetal.ai 301-redirects www → apex.
-  // Algolia matches against the resolved URL after redirects, so each domain
-  // must use the form it resolves to, not the form it's requested as.
+  // vnode.com 301-redirects apex → www. Algolia matches against the resolved
+  // URL after redirects, so use the form it resolves to.
   startUrls: [
     "https://www.vcluster.com/docs/",
     "https://www.vnode.com/docs/",
-    "https://vmetal.ai/docs/",
   ],
   sitemaps: [
     "https://www.vcluster.com/docs/sitemap.xml",
     "https://www.vnode.com/docs/sitemap.xml",
-    "https://vmetal.ai/docs/sitemap.xml",
   ],
   renderJavaScript: false,
   ignoreCanonicalTo: true,
@@ -30,7 +27,6 @@ new Crawler({
   discoveryPatterns: [
     "https://www.vcluster.com/docs/**",
     "https://www.vnode.com/docs/**",
-    "https://vmetal.ai/docs/**",
   ],
   exclusionPatterns: ["https://www.vcluster.com/docs/v0.19/**"],
   schedule: "at 05:00 on Saturday",
@@ -39,6 +35,20 @@ new Crawler({
       indexName: "vcluster",
       pathsToMatch: ["https://www.vcluster.com/docs/**"],
       recordExtractor: ({ $, helpers, url }) => {
+        // Folder pages answer with and without a trailing slash, which indexed
+        // each such page twice (DOC-1892). Every page declares its own route as
+        // canonical, so skip the form that isn't. Compare paths only, so a host
+        // difference between the canonical tag and the crawled URL never
+        // matters. This check replaces Algolia's canonical handling, which is
+        // why ignoreCanonicalTo stays true.
+        const canonicalHref = $('link[rel="canonical"]').attr("href");
+        if (canonicalHref) {
+          const canonicalPath = new URL(canonicalHref, url.href).pathname;
+          if (canonicalPath !== url.pathname) {
+            return [];
+          }
+        }
+
         $(".hash-link").remove();
 
         const pathname = url.pathname.replace(/^\/docs/, "") || "/";
@@ -155,36 +165,6 @@ new Crawler({
         });
       },
     },
-    {
-      indexName: "vcluster",
-      pathsToMatch: ["https://vmetal.ai/docs/**"],
-      recordExtractor: ({ $, helpers }) => {
-        $(".hash-link").remove();
-        return helpers.docsearch({
-          recordProps: {
-            lvl0: { selectors: "", defaultValue: "vMetal Documentation" },
-            lvl1: ["header h1", "article h1"],
-            lvl2: "article h2",
-            lvl3: "article h3",
-            lvl4: "article h4",
-            lvl5: "article h5, article td:first-child",
-            lvl6: "article h6",
-            content: "article p, article li, article td:last-child",
-            product: { defaultValue: "vmetal" },
-            version: { defaultValue: "latest" },
-            version_label: { defaultValue: "Latest" },
-            version_status: { defaultValue: "stable" },
-            is_stable: { defaultValue: "true" },
-            is_latest: { defaultValue: "true" },
-            page_category: { defaultValue: "docs" },
-            pageRank: 120,
-          },
-          indexHeadings: true,
-          aggregateContent: true,
-          recordVersion: "v3",
-        });
-      },
-    },
   ],
   initialIndexSettings: {
     vcluster: {
@@ -220,7 +200,6 @@ new Crawler({
       attributesToSnippet: ["content:12"],
       camelCaseAttributes: ["hierarchy", "content"],
       searchableAttributes: [
-        "unordered(hierarchy.lvl0)",
         "unordered(hierarchy.lvl1)",
         "unordered(hierarchy.lvl2)",
         "unordered(hierarchy.lvl3)",
@@ -228,6 +207,7 @@ new Crawler({
         "unordered(hierarchy.lvl5)",
         "unordered(hierarchy.lvl6)",
         "content",
+        "unordered(hierarchy.lvl0)",
       ],
       distinct: true,
       attributeForDistinct: "url",

@@ -20,7 +20,7 @@ This guide covers deployment, pause and resume, LoadBalancer services, and virtu
 | Feature | vind | KinD |
 |---|---|---|
 | Pause and resume without losing state | Yes | No — must delete and recreate |
-| LoadBalancer services | Automatic (Linux); port-forward on macOS | Manual setup required |
+| LoadBalancer services | Automatic on Linux, requires `sudo` on macOS | Manual setup required |
 | Virtual worker nodes | Yes | Limited |
 | Join real cloud instances | Yes, using VPN | No |
 | Pull-through image cache | Uses host Docker daemon | Direct registry pulls |
@@ -52,7 +52,7 @@ If outbound access must use a forward proxy, complete the [restricted network se
     Deploy a cluster.
 
     ```bash
-    vcluster create my-vcluster
+    vcluster create my-cluster
     ```
 
 <DefaultK8sVersion/>
@@ -74,7 +74,7 @@ A vind cluster can pause and resume without losing state. A KinD cluster require
 
 ```bash
 # Pause the cluster — frees Docker resources immediately
-vcluster pause my-vcluster
+vcluster pause my-cluster
 
 # Check the status
 vcluster list
@@ -83,15 +83,15 @@ vcluster list
 Output is similar to:
 
 ```
-      NAME     | STATUS | CONNECTED | AGE
- --------------+--------+-----------+-----
-  my-vcluster  | exited | True      | 5m
+     NAME     | STATUS | CONNECTED | AGE
+ -------------+--------+-----------+-----
+  my-cluster  | exited | True      | 5m
 ```
 
 ```bash
 # Resume — cluster is back in seconds
-vcluster resume my-vcluster
-vcluster connect my-vcluster
+vcluster resume my-cluster
+vcluster connect my-cluster
 ```
 
 Paused clusters retain all their state. After resume, workloads restart where they left off.
@@ -121,14 +121,34 @@ hello   LoadBalancer   10.96.x.x     127.0.0.1     80:31234/TCP   5s
 curl http://localhost
 ```
 
-:::note macOS limitation
-On macOS with Docker Desktop or Rancher Desktop, the LoadBalancer IP will not be assigned. Docker runs inside a Linux VM and the bridge network IP is not routable on the macOS host. Use `kubectl port-forward` instead:
+### macOS
+
+On macOS with Docker Desktop or Rancher Desktop, Docker runs inside a Linux VM, so the bridge network IP isn't reachable from your Mac. A cluster created without `sudo` doesn't support LoadBalancer services. `vcluster create` prints a warning, and the `EXTERNAL-IP` stays `<pending>`. Run the CLI with `sudo` to enable LoadBalancer services. The CLI then adds loopback addresses on your Mac for the LoadBalancer IPs.
+
+1. Enable LoadBalancer services on the cluster. To update the cluster you already created, rerun `vcluster create` with `sudo` and `--upgrade`:
+
+   ```bash
+   sudo vcluster create my-cluster --upgrade
+   ```
+
+   For a new cluster, run `sudo vcluster create` instead.
+
+2. For ports below 1024, such as port 80 in this example, turn on privileged port forwarding. On Docker Desktop, open **Settings > Advanced** and turn on **Allow privileged port forwarding to external machines**. Without this setting, the `EXTERNAL-IP` stays `<pending>`.
+
+3. From your Mac, access the service at its `EXTERNAL-IP` instead of `localhost`.
+
+   ```bash
+   curl http://<EXTERNAL-IP>
+   ```
+
+If you created the cluster with `sudo`, delete it with `sudo vcluster delete` too. Otherwise the CLI can't remove the cluster's files in `~/.vcluster/docker/`.
+
+To skip `sudo`, use `kubectl port-forward` instead:
 
 ```bash
 kubectl port-forward deployment/hello 8080:80
 curl http://localhost:8080
 ```
-:::
 
 ## Add virtual worker nodes
 
@@ -137,8 +157,10 @@ Test node affinity rules, DaemonSet scheduling, or topology spread constraints w
 Delete the current cluster first to free resources. Running two clusters simultaneously requires at least 4 GB RAM in your Docker VM.
 
 ```bash
-vcluster delete my-vcluster
+vcluster delete my-cluster
 ```
+
+If you enabled LoadBalancer services with `sudo` on macOS, run `sudo vcluster delete my-cluster` instead.
 
 ```yaml title="vcluster.yaml"
 experimental:
@@ -149,17 +171,17 @@ experimental:
 ```
 
 ```bash
-vcluster create my-cluster --values vcluster.yaml
+vcluster create second-cluster --values vcluster.yaml
 kubectl get nodes
 ```
 
 Output is similar to:
 
 ```
-NAME        STATUS   ROLES           AGE
-my-cluster  Ready    control-plane   30s
-worker-1    Ready    <none>          25s
-worker-2    Ready    <none>          25s
+NAME            STATUS   ROLES           AGE
+second-cluster  Ready    control-plane   30s
+worker-1        Ready    <none>          25s
+worker-2        Ready    <none>          25s
 ```
 
 Schedule workloads to specific nodes, add labels and taints, or simulate a realistic multi-node topology. All from a single Docker host.
@@ -173,10 +195,12 @@ This requires vCluster Platform. See [vCluster VPN documentation](../configure/v
 ## Clean up
 
 ```bash
+# Delete remaining clusters, if any
 vcluster delete my-cluster
+vcluster delete second-cluster
 ```
 
-All Docker containers and networks created for the cluster are removed. On macOS you may see a `permission denied` warning about a leftover file in `~/.vcluster/docker/`. This is benign. The cluster is fully deleted.
+All Docker containers and networks created for each cluster are removed. On macOS, a cluster created with `sudo` leaves a root-owned folder in `~/.vcluster/docker/`. Using `vcluster delete` without `sudo` can't remove it, so you might see a `permission denied` warning. This is benign. Each cluster is fully deleted.
 
 ## Next steps
 

@@ -37,7 +37,7 @@ const config = {
   // than reading "vCluster Docs | vCluster".
   title: "vCluster",
   tagline: "Run your AI cloud like a hyperscaler",
-  url: "https://vcluster.com",
+  url: "https://www.vcluster.com",
   baseUrl: __webpack_public_path__,
   organizationName: "loft-sh", // Usually your GitHub org/user name.
   projectName: "vcluster-docs", // Usually your repo name.
@@ -160,9 +160,11 @@ const config = {
             // Landing pages get highest priority; everything else stays
             // on the default sitemap priority.
             return filteredItems.map((item) => {
-              if (item.url === 'https://vcluster.com/docs/' ||
-                  item.url === 'https://vcluster.com/docs/vcluster/' ||
-                  item.url === 'https://vcluster.com/docs/platform/') {
+              // Compare paths only, so this doesn't depend on the site host.
+              const { pathname } = new URL(item.url);
+              if (pathname === '/docs/' ||
+                  pathname === '/docs/vcluster/' ||
+                  pathname === '/docs/platform/') {
                 return { ...item, priority: 1.0, changefreq: 'daily' };
               }
               return { ...item, priority: 0.8, changefreq: 'weekly' };
@@ -202,6 +204,10 @@ const config = {
   plugins: [
     "docusaurus-plugin-sass",
     "plugin-image-zoom",
+    // Generates a title share card (og:image) for every page that doesn't set
+    // its own `image:` frontmatter. Runs in postBuild on Netlify production
+    // deploys only. See the plugin header.
+    "./plugins/og-title-cards",
     [
       "@signalwire/docusaurus-plugin-llms-txt",
       {
@@ -219,14 +225,15 @@ const config = {
             // includes the site baseUrl (`/docs/`) because the signalwire
             // plugin matches against the full route path.
             '/docs/vcluster/cli/**',
-            // Aggregate config reference renders to ~380K — well above the
-            // 100K agent truncation limit. Sub-pages are indexed individually.
-            '/docs/vcluster/configure/vcluster-yaml$',
-            // Aggregate sync reference renders to ~161K; sub-pages are indexed.
-            '/docs/vcluster/configure/vcluster-yaml/sync$',
+            // The plugin compiles each entry to an anchored micromatch glob, so
+            // an exact path excludes only that route and keeps its sub-pages.
+            // A trailing `$` is a literal character and matches nothing.
+            // The sync section of the vcluster.yaml reference renders to ~176K;
+            // the Configure > Resource synchronization task pages are indexed.
+            '/docs/vcluster/reference/vcluster-yaml/sync',
             // Platform API reference renders to ~116K; no sub-pages exist.
             // Silent truncation on a dense API reference causes incorrect answers.
-            '/docs/platform/api/resources/project/templates$',
+            '/docs/platform/api/resources/project/templates',
           ],
           // Emit absolute URLs (https://www.vcluster.com/docs/...) instead of
           // site-relative paths. Downstream consumers (R2R RAG, LLM agents)
@@ -279,24 +286,24 @@ const config = {
         beforeDefaultRemarkPlugins: [
           [remarkVersionTokens, { siteDir: __dirname }],
         ],
-        lastVersion: "0.37.0",
-        onlyIncludeVersions: ["current", "0.37.0", "0.36.0", "0.35.0"],
+        lastVersion: "0.38.0",
+        onlyIncludeVersions: ["current", "0.38.0", "0.37.0", "0.36.0"],
         versions: {
           current: {
             label: "main 🚧",
           },
+          "0.38.0": {
+            label: "v0.38 Stable",
+            banner: "none",
+            badge: true,
+          },
           "0.37.0": {
-            label: "v0.37 Stable",
+            label: "v0.37 (LTS)",
             banner: "none",
             badge: true,
           },
           "0.36.0": {
-            label: "v0.36",
-            banner: "none",
-            badge: true,
-          },
-          "0.35.0": {
-            label: "v0.35 (EOS)",
+            label: "v0.36 (EOS)",
             banner: "none",
             badge: true,
           },
@@ -316,14 +323,19 @@ const config = {
         beforeDefaultRemarkPlugins: [
           [remarkVersionTokens, { siteDir: __dirname }],
         ],
-        lastVersion: "4.12.0",
-        onlyIncludeVersions: ["current", "4.12.0", "4.11.0", "4.10.0", "4.9.0"],
+        lastVersion: "5.0.0",
+        onlyIncludeVersions: ["current", "5.0.0", "4.12.0", "4.11.0", "4.10.0"],
         versions: {
           current: {
             label: "main 🚧",
           },
+          "5.0.0": {
+            label: "v5.0 Stable",
+            banner: "none",
+            badge: true,
+          },
           "4.12.0": {
-            label: "v4.12 Stable",
+            label: "v4.12 (LTS)",
             banner: "none",
             badge: true,
           },
@@ -334,11 +346,6 @@ const config = {
           },
           "4.10.0": {
             label: "v4.10",
-            banner: "none",
-            badge: true,
-          },
-          "4.9.0": {
-            label: "v4.9",
             banner: "none",
             badge: true,
           },
@@ -371,6 +378,9 @@ const config = {
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
 
     {
+      // Default Open Graph and Twitter share image for every page. Not shown
+      // on the page itself. A page can override it with `image:` frontmatter.
+      image: 'media/social-card.png',
       imageZoom: {
         selector: '.markdown img, .intro-card img',
         options: {
@@ -413,30 +423,6 @@ const config = {
           height: 36,
         },
         items: [
-          // Product tabs
-          {
-            to: "/vcluster/",
-            position: "left",
-            label: "vCluster",
-          },
-          {
-            to: "/platform/",
-            position: "left",
-            label: "vCluster Platform",
-          },
-          {
-            href: "https://www.vnode.com/docs",
-            label: "vNode",
-            position: "left",
-            target: "_blank",
-          },
-          {
-            href: "https://www.vmetal.ai/docs",
-            label: "vMetal",
-            position: "left",
-            target: "_blank",
-          },
-          // Right-side items
           {
             href: "https://www.vcluster.com/blog",
             label: "Blog",
@@ -471,7 +457,7 @@ const config = {
         contextualSearch: true,
         searchPagePath: "search",
         externalUrlRegex:
-          "(?:loft\\.sh|platform-v4-[0-9]--vcluster-docs-site\\.netlify\\.app|vnode\\.com|vmetal\\.ai)",
+          "(?:loft\\.sh|platform-v4-[0-9]--vcluster-docs-site\\.netlify\\.app)",
       },
       footer: {
         style: "light",
@@ -496,17 +482,17 @@ const config = {
         theme: vClusterTheme,
         additionalLanguages: ["bash", "hcl"],
       },
-      // Disabled for the 0.37 / 4.12 release (DOC-1602, DOC-1696): no marketing
-      // changelog is being published alongside this release. Restore with the
-      // content below once that changelog is live.
-      // announcementBar: {
-      //   id: "vcluster-0-37-platform-4-12-release",
-      //   content:
-      //     '🚀 <strong>New releases: <a href="https://www.vcluster.com/releases/en/changelog?hideLogo=true&hideMenu=true&theme=dark&embed=true&c=vCluster" target="_blank">vCluster Platform 4.12 and vCluster 0.37</a></strong>',
-      //   backgroundColor: "#050b24",
-      //   textColor: "#ffffff",
-      //   isCloseable: true,
-      // },
+      // Release announcement for Platform 5.0 and vCluster 0.38 (DOC-1854).
+      // Change the id with each release, so readers who closed the previous
+      // bar see the new one.
+      announcementBar: {
+        id: "vcluster-0-38-platform-5-0-release",
+        content:
+          '<strong>New releases: <a href="/docs/platform/overview/whats-new">vCluster Platform v5.0</a> and <a href="/docs/vcluster/overview/whats-new">vCluster v0.38</a></strong>',
+        backgroundColor: "#050b24",
+        textColor: "#ffffff",
+        isCloseable: true,
+      },
     }
   ),
 
