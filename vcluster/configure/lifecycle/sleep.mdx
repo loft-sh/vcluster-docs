@@ -235,40 +235,69 @@ resource's `spec.managementNamespace` if you're unsure.
 
 </details>
 
-#### HTTPRoutes return 502 on AWS ALB while a cluster sleeps
+#### HTTPRoutes return 502 on AWS ALB while a cluster sleeps {#httproute-alb-502-during-sleep}
 
-When a cluster with platform-managed sleep goes to sleep, the platform adds a routing rule to the top of each `HTTPRoute` that the cluster syncs to the control plane cluster. The rule sends all traffic to the platform agent's wakeup endpoint in the platform namespace. With the AWS Load Balancer Controller, the Application Load Balancer (ALB) can fail to serve this rule. Users get 502 or 503 errors, and their traffic doesn't wake the cluster.
+When a cluster with platform-managed sleep goes to sleep, the platform adds a
+routing rule to the top of each `HTTPRoute` that the cluster syncs to the
+control plane cluster. The rule sends all traffic to the platform agent's
+wakeup Service in the platform namespace.
 
-The wakeup endpoint is in a different namespace from the route, so the controller may not reach a healthy target for it. Cross-namespace routing, the target type, or health check settings can each cause this. The controller also creates an extra target group for the rule's backend.
+The wakeup Service has type `ClusterIP`. The AWS Load Balancer Controller
+defaults to `instance` targets, which require a `NodePort` Service, so it can't
+build a target group for the wakeup rule. The Application Load Balancer (ALB)
+keeps serving the rule and target group from before the cluster went to sleep.
+Those targets point at workloads that no longer run, so users get 502 or 503
+errors, and their traffic doesn't wake the cluster.
 
-To avoid the broken rule, remove the `HTTPRoute` before the cluster sleeps and restore it after the cluster wakes.
+To avoid this, remove the `HTTPRoute` before the cluster sleeps and restore it
+after the cluster wakes.
 
 :::note
-While the route is deleted, HTTP traffic can't wake the cluster, so you must resume it manually. This workaround fits manual pauses and GitOps pruning tied to a sleep schedule. It doesn't fit activity-based auto sleep. ALB doesn't support request mirroring, so auto sleep can put the cluster to sleep while it's still serving traffic. See [Gateway API HTTPRoute activity](#gateway-api-httproute-activity-detection).
+While the route is deleted, HTTP traffic can't wake the cluster, so you must
+resume it manually. This workaround fits manual pauses and GitOps pruning tied
+to a sleep schedule. It doesn't fit activity-based auto sleep. ALB doesn't
+support request mirroring, so auto sleep can put the cluster to sleep while
+it's still serving traffic. See
+[Gateway API HTTPRoute activity](#gateway-api-httproute-activity-detection).
 :::
 
-1. With your kubeconfig pointing at the cluster, delete the route. Do this before you pause the cluster. The syncer must be running to remove the route's copy from the control plane cluster.
-   ```bash
-   kubectl delete httproute <route-name> -n <namespace>
-   ```
-2. Pause the cluster.
-   ```bash
-   vcluster pause <cluster-name> -n <cluster-namespace>
-   ```
-3. When you're ready to wake the cluster, resume it.
-   ```bash
-   vcluster resume <cluster-name> -n <cluster-namespace>
-   ```
-4. After the cluster is running, re-apply the route with your kubeconfig pointing at the cluster.
-   ```bash
-   kubectl apply -f httproute-manifest.yaml
-   ```
-5. Confirm the route is accepted. The output should show an `Accepted` condition with status `True`.
-   ```bash
-   kubectl describe httproute <route-name> -n <namespace>
+1. With your kubeconfig pointing at the cluster, delete the route. Do this
+   before you pause the cluster. The syncer must be running to remove the
+   route's copy from the control plane cluster.
+
+   ```bash title="Delete the route inside the cluster"
+   kubectl delete httproute <route-name> --namespace <namespace>
    ```
 
-To automate this, configure Argo CD or Flux to prune the `HTTPRoute` manifest before the cluster sleeps and re-sync it after the cluster wakes.
+2. Pause the cluster. Set `--prevent-wakeup 0` so that only an explicit resume
+   wakes it.
+
+   ```bash title="Pause the cluster"
+   vcluster pause <cluster-name> --driver platform --project <project-name> --prevent-wakeup 0
+   ```
+
+3. When you're ready to wake the cluster, resume it.
+
+   ```bash title="Resume the cluster"
+   vcluster resume <cluster-name> --driver platform --project <project-name>
+   ```
+
+4. After the cluster is running, re-apply the route with your kubeconfig
+   pointing at the cluster.
+
+   ```bash title="Re-apply the route inside the cluster"
+   kubectl apply --filename <httproute-manifest>.yaml
+   ```
+
+5. Confirm the route is accepted. The output shows an `Accepted` condition with
+   status `True`.
+
+   ```bash title="Check the route status"
+   kubectl describe httproute <route-name> --namespace <namespace>
+   ```
+
+To automate this, configure Argo CD or Flux to prune the `HTTPRoute` manifest
+before the cluster sleeps and re-sync it after the cluster wakes.
 
 ### Ingress wakeup
 
