@@ -64,7 +64,7 @@ jest.mock('@site/src/data/products.yaml', () => ({
 }));
 
 describe('FeatureTable Component', () => {
-  test('omits excluded legacy features while keeping other current features', () => {
+  test('omits excluded deprecated features while keeping other current features', () => {
     render(<FeatureTable names="all" exclude=" test-feature-dev, test-feature-scale " />);
 
     expect(screen.getByText('Test Free Feature')).toBeInTheDocument();
