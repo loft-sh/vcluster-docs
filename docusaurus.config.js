@@ -24,6 +24,49 @@ Write your content here...
 
 const isNetlifyProduction = process.env.CONTEXT === 'production';
 
+// Favicons for each color scheme: a 32px PNG for browsers without SVG favicon
+// support, then the SVG. Chrome and Safari pick the matching pair from the
+// `media` attribute natively, which also works in unfocused tabs.
+const faviconLinks = ['light', 'dark'].flatMap((scheme) => {
+  const file = `/docs/media/rebranding/vCluster_favicon_docs${scheme === 'dark' ? '_dark' : ''}`;
+  const media = `(prefers-color-scheme: ${scheme})`;
+  return [
+    { tagName: 'link', attributes: { rel: 'icon', href: `${file}.png`, type: 'image/png', sizes: '32x32', media } },
+    { tagName: 'link', attributes: { rel: 'icon', href: `${file}.svg`, type: 'image/svg+xml', media } },
+  ];
+});
+
+// Firefox ignores `media` on icon links and uses the last one in the document
+// (https://bugzilla.mozilla.org/show_bug.cgi?id=1603885), so move the icons
+// for the current color scheme to the end of <head>. Browsers that honor
+// `media` are unaffected by the order.
+//
+// Runs in the browser: inlined into <head> as source text, so it must not
+// reference anything from this file. Written in ES5 with an addListener
+// fallback so it also runs in older Safari.
+function moveMatchingFaviconsLast() {
+  if (!window.matchMedia) return;
+
+  var darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
+
+  function applyScheme() {
+    var scheme = darkScheme.matches ? 'dark' : 'light';
+    var icons = document.querySelectorAll(
+      'link[rel="icon"][media="(prefers-color-scheme: ' + scheme + ')"]'
+    );
+    for (var i = 0; i < icons.length; i++) {
+      document.head.appendChild(icons[i]);
+    }
+  }
+
+  applyScheme();
+  if (darkScheme.addEventListener) {
+    darkScheme.addEventListener('change', applyScheme);
+  } else {
+    darkScheme.addListener(applyScheme);
+  }
+}
+
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   // A light brand suffix, per the AEO review on 2026-09-23. Every page title
@@ -42,23 +85,19 @@ const config = {
   organizationName: "loft-sh", // Usually your GitHub org/user name.
   projectName: "vcluster-docs", // Usually your repo name.
   headTags: [
+    ...faviconLinks,
     {
       tagName: 'link',
       attributes: {
-        rel: 'icon',
-        href: '/docs/media/rebranding/vCluster_favicon_docs.svg',
-        type: 'image/svg+xml',
-        media: '(prefers-color-scheme: light)',
+        rel: 'apple-touch-icon',
+        href: '/docs/media/rebranding/vCluster_apple_touch_icon.png',
+        sizes: '180x180',
       },
     },
     {
-      tagName: 'link',
-      attributes: {
-        rel: 'icon',
-        href: '/docs/media/rebranding/vCluster_favicon_docs_dark.svg',
-        type: 'image/svg+xml',
-        media: '(prefers-color-scheme: dark)',
-      },
+      tagName: 'script',
+      attributes: {},
+      innerHTML: `(${moveMatchingFaviconsLast})()`,
     },
     {
       tagName: 'link',
