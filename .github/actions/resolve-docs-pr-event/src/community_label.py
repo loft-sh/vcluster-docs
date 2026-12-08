@@ -37,6 +37,19 @@ def has_write_access(repo_url, login, token, call):
     return (result or {}).get("permission") in WRITE
 
 
+def label_was_removed(repo_url, number, token, call, per_page=100, max_pages=10):
+    """Return True when someone has removed the community label from this PR before."""
+    for page in range(1, max_pages + 1):
+        events = call(repo_url + "/issues/%d/events?per_page=%d&page=%d" % (number, per_page, page),
+                      token) or []
+        if any(e.get("event") == "unlabeled" and (e.get("label") or {}).get("name") == "community"
+               for e in events):
+            return True
+        if len(events) < per_page:
+            return False
+    return False
+
+
 def process(event, token, api_url="https://api.github.com", call=request):
     pr = event["pull_request"]
     user = pr.get("user") or {}
@@ -47,6 +60,9 @@ def process(event, token, api_url="https://api.github.com", call=request):
         return
     repo_url = api_url.rstrip("/") + "/repos/" + event["repository"]["full_name"]
     if has_write_access(repo_url, user["login"], token, call):
+        return
+    # A maintainer removed the label on purpose; don't add it back on the next push.
+    if label_was_removed(repo_url, pr["number"], token, call):
         return
     label_url = repo_url + "/labels/community"
     try:
