@@ -25,19 +25,20 @@ Trigger when:
 
 ### Writing New Documentation
 
-1. Review style guidelines in `references/style-guide.md`
-2. Start from the page template for the page type in `references/templates/` (feature, task, troubleshooting, or reference)
-3. Discover available resources:
+1. Plan the readers before you draft. For a whole feature, build a reader map: each reader's role and job, the page type and page for each job, and one owner page for each shared fact. For a single page, write its job sentence: reader, task, and outcome. See `references/plan-pages.md`.
+2. Review style guidelines in `references/style-guide.md`, especially "Repeat on Purpose" and "Document the Contract, Not the Implementation"
+3. Start from the page template for the page type in `references/templates/` (feature, task, troubleshooting, or reference)
+4. Discover available resources:
    ```bash
    scripts/discover_partials.sh          # Find partials
    scripts/detect_language.sh <file>     # Get language identifier
    scripts/generate_import.sh <path>     # Generate import statement
    ```
-4. Run vale for style checking:
+5. Run vale for style checking:
    ```bash
    scripts/run_vale.sh <file-path>
    ```
-5. Verify links before committing (see Link Validation below)
+6. Verify links before committing (see Link Validation below)
 
 See `references/style-guide.md` for complete writing guidelines.
 
@@ -46,11 +47,12 @@ See `references/style-guide.md` for complete writing guidelines.
 1. **Check if file is versioned** (`vcluster_versioned_docs/version-*/`)
    - ⚠️ **CRITICAL**: NEVER modify versioned docs unless explicitly requested
    - Only update files in main `vcluster/` folder for current docs
-2. Run vale before and after edits:
+2. **Check before adding.** Before you add a fact, limitation, or example, search the page and its siblings for it. If it's already stated where the reader needs it, link to it or leave it. If it's stated somewhere less useful, move it. Add a second copy only when the reader needs it in both places. New detail must serve the page's job. Apply the edge-case test in "Repeat on Purpose" in `references/style-guide.md` only to off-path behavior. A limitation that changes a choice or a step stays documented even when it's rare; it doesn't need to pass the edge-case test.
+3. Run vale before and after edits:
    ```bash
    scripts/run_vale.sh <file-path>
    ```
-3. Verify links if modified (see Link Validation below)
+4. Verify links if modified (see Link Validation below)
 
 ### Link Validation and Fixing
 
@@ -299,7 +301,7 @@ Explanation pages (architecture, overview, "what is X") should build the reader'
 3. How the parts connect — topology, agents, registrations
 4. How you interact with it — entry points, access patterns
 5. How work flows through it — lifecycle, reconciliation, request paths
-6. Operational detail — network paths, failure behavior, edge cases
+6. Operational detail the reader needs to choose or run it, such as network paths and failure behavior. Leave other edge cases out unless they pass the edge-case test in "Repeat on Purpose" in `references/style-guide.md`.
 
 **Rules:**
 

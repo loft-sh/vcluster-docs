@@ -21,7 +21,9 @@ write the first draft of these pages for the features they build.
 - Describe the fields or settings the feature adds, with their defaults.
 - **Always say if the feature changes default behavior**, in an info or warning
   admonition near the top of the section, before any procedure it affects.
-- Order examples from simple (defaults) to complex (special fields).
+- Start with the defaults. Add an example only for a choice the reader makes,
+  one example per choice. Two examples that differ only in a value make the
+  same point twice.
 
 ## 3. YAML examples
 
@@ -29,8 +31,9 @@ write the first draft of these pages for the features they build.
 - **Comment the YAML**, explaining what each section does.
 - **Add the effect after the YAML**, explaining what happens.
 - Give the code block a `title`, for example `yaml title="vcluster.yaml"`.
-- Group examples by use case, for example "Use case 1: production namespace
-  with specific naming".
+- Give each example a heading that names the choice it shows, for example
+  "Production namespace with specific naming". Skip use cases that need no
+  different configuration.
 
 ## 4. Step-by-step examples
 
@@ -48,8 +51,12 @@ expected output where possible.
 
 ## 6. Known limitations
 
-- Document limitations at the end of the page.
-- Use subsections for different categories of limitation.
+- Include this section for a gap that changes whether or how a reader uses
+  the feature, including relevant alpha or beta limitations.
+  Don't list bugs that don't change what the reader does. Report those to
+  Engineering instead.
+- Document limitations at the end of the page. If a step already states one in
+  full, name it here in a line and link to the step.
 - Give workarounds or alternatives where they exist.
 - Include failing and working examples where they make a limitation clearer.
 

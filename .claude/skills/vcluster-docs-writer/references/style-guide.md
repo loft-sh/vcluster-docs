@@ -307,6 +307,12 @@ Keep a passage when it helps a reader do at least one of these:
 - Diagnose a failure they're likely to hit.
 - Upgrade, remove, or recover it safely.
 
+Ask the test for the reader of this page, not for any reader. A field name,
+label, resource kind, or class name helps the reader who configures it, on the
+task page where they do. On an overview, the reader deciding whether to adopt
+the feature needs the outcome and the guarantee, not the parts that produce
+them. Most readers don't need internal explanation at all.
+
 Being true to the source isn't enough on its own. Detail you read in the code
 while checking a claim belongs in the review, not on the page, unless it
 changes what the reader does or checks.
@@ -331,6 +337,79 @@ weakens.
 
 Don't link to private repositories or cite source file paths in published
 docs.
+
+## Repeat on Purpose
+
+Repeat a fact when the reader needs it in more than one place, not by
+accident. Accidental repetition is common. An intro, a benefits list, and a
+body section each make the same point, or a summary list restates what the body
+already explains, and the reader reads the same thing three times.
+
+Repetition helps the reader when:
+
+- They're likely to arrive on this page, or this stage of a long page,
+  without reading the other mention, and the fact changes a step or decision
+  here.
+- A warning matters at the step where they could lose data or break
+  something, even if the overview already mentions it.
+- The fact is in a section they may have skipped, and it changes the step in
+  front of them.
+
+It doesn't help when the second copy tells a reader who just read the first
+nothing new. Keep the copy where the reader needs it, and link to it or drop
+the other. A few habits keep accidental repetition out:
+
+- **Outcome in the summary, mechanism in the body.** An intro or benefits list
+  can say what the reader gets. It shouldn't also explain how.
+- **One example per decision.** Two examples that differ only in a value make
+  the same point twice. Add a second example when it shows a different
+  choice.
+- **Link to the page that owns the detail.** A sibling task page owns the
+  detail its steps use, a troubleshooting page owns error strings, a reference
+  page owns full field lists, and the partner's docs own the partner side. A
+  short restatement and a link is fine when the reader needs the gist here.
+  Planning a feature's pages names these owners up front. See
+  `plan-pages.md`.
+- **Use a fragment for a whole chunk that several pages need.** When the same
+  prerequisites, procedure, or warning belongs on more than one page, write it
+  once in `_fragments/` and import it, rather than copying it by hand. The
+  copies then stay in step when the product changes. Check `_fragments/` and
+  `_partials/` for an existing one first. See `partials-guide.md` for where
+  fragments go and how to link from inside one. A fragment is still
+  repetition to the reader, so each page that imports it needs the chunk.
+
+**Apply the edge-case test while you write.** First identify limitations that
+change a choice or a step for this reader, as defined below. Keep those even
+when they're rare; the edge-case test doesn't apply to them. Ordinary facts,
+such as fields and defaults in a complete reference, are judged by the page's
+job, not by how often a reader uses them.
+
+An edge case is behavior off the
+path the page describes, such as an unusual input, a rare failure, or an
+interaction between two settings. Write it into the page only when at least one
+of these is true:
+
+- It can lose data or weaken tenant isolation.
+- The reader is likely to hit it while following the page.
+- Correct behavior would otherwise look like a failure.
+- A failure would otherwise look like success, such as a backup that reports
+  success while it's incomplete.
+
+Otherwise, leave it out, or put it on a troubleshooting page if readers are
+likely to arrive there from a symptom. For off-path behavior, test each
+condition or exception separately.
+
+**State a limitation only when it changes what the reader does.** That means
+the reader would otherwise rely on something the product doesn't do, and it
+changes a choice or a step on the page. Pages about
+isolation, security, capacity, or recovery, and alpha or beta features, often
+carry several. The count doesn't decide it. Don't list gaps and bugs that change
+nothing the reader does. Report those to Engineering instead. When a limitation does belong on a page,
+put it where the reader makes the decision it affects, and don't cut it to make
+the page shorter.
+
+When changing these rules, run `../evals/writer-depth.md` and
+`../../docs-review/evals/depth-placement.md`.
 
 ## Page Templates
 
