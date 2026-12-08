@@ -9,8 +9,8 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
-def event(association="CONTRIBUTOR", user=None, labels=None):
-    return {"repository": {"full_name": "loft-sh/vcluster-docs"}, "pull_request": {
+def event(association="CONTRIBUTOR", user=None, labels=None, action="opened"):
+    return {"action": action, "repository": {"full_name": "loft-sh/vcluster-docs"}, "pull_request": {
         "number": 3211, "author_association": association,
         "user": user or {"login": "person", "type": "User"}, "labels": labels or []}}
 
@@ -28,17 +28,15 @@ def test_skip(pr):
     module.process(pr, "token", call=lambda *args: pytest.fail("unexpected API call"))
 
 
-def unlabeled(name="community"):
-    return {"event": "unlabeled", "label": {"name": name}, "actor": {"login": "maintainer"}}
+@pytest.mark.parametrize("action", ["edited", "labeled", "closed", "reopened", "synchronize"])
+def test_only_opened_prs_get_label(action):
+    # A later push or edit must not add the label back after a maintainer removed it.
+    module.process(event(action=action), "token", call=lambda *args: pytest.fail("unexpected API call"))
 
 
-def fake_api(permission="read", permission_status=200, label_status=200, events=None):
-    """Answer the permission, event and label lookups; record every call.
-
-    events is a list of pages returned by the issue events endpoint.
-    """
+def fake_api(permission="read", permission_status=200, label_status=200):
+    """Answer the permission and label lookups; record every call."""
     calls = []
-    pages = list(events or [[]])
     label_checked = []
     def call(url, token, data=None):
         calls.append((url, token, data))
@@ -46,52 +44,11 @@ def fake_api(permission="read", permission_status=200, label_status=200, events=
             if permission_status != 200:
                 raise urllib.error.HTTPError(url, permission_status, "error", {}, None)
             return {"permission": permission}
-        if "/events?" in url:
-            page = int(url.rsplit("page=", 1)[1])
-            return pages[page - 1] if page <= len(pages) else []
         if url.endswith("/labels/community") and label_status != 200 and not label_checked:
             label_checked.append(url)
             raise urllib.error.HTTPError(url, label_status, "error", {}, None)
         return {}
     return call, calls
-
-
-def test_maintainer_removed_label_not_readded():
-    call, calls = fake_api(events=[[{"event": "labeled", "label": {"name": "community"}}, unlabeled()]])
-    module.process(event(), "token", call=call)
-    assert not any(c[0].endswith("/issues/3211/labels") for c in calls)
-
-
-def test_removed_label_found_on_later_page():
-    filler = [{"event": "committed"}] * 100
-    call, calls = fake_api(events=[filler, [unlabeled()]])
-    module.process(event(), "token", call=call)
-    assert [c[0] for c in calls if "/events?" in c[0]][-1].endswith("page=2")
-    assert not any(c[0].endswith("/issues/3211/labels") for c in calls)
-
-
-def test_incomplete_event_scan_skips_label():
-    # Ten full pages, with the removal on page 11: the scan stops at its cap.
-    filler = [{"event": "committed"}] * 100
-    call, calls = fake_api(events=[filler] * 10 + [[unlabeled()]])
-    module.process(event(), "token", call=call)
-    assert len([c for c in calls if "/events?" in c[0]]) == 10
-    assert not any(c[0].endswith("/issues/3211/labels") for c in calls)
-
-
-def test_other_label_removed_still_labels():
-    call, calls = fake_api(events=[[unlabeled("documentation")]])
-    module.process(event(), "token", call=call)
-    assert calls[-1][2] == {"labels": ["community"]}
-
-
-def test_events_lookup_errors_fail():
-    def call(url, token, data=None):
-        if "/events?" in url:
-            raise urllib.error.HTTPError(url, 500, "error", {}, None)
-        return {"permission": "read"}
-    with pytest.raises(urllib.error.HTTPError):
-        module.process(event(), "token", call=call)
 
 
 @pytest.mark.parametrize("permission", ["admin", "write"])
