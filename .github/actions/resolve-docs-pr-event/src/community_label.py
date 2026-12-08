@@ -3,10 +3,15 @@
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
+# author_association is only a first filter: GITHUB_TOKEN cannot see private
+# org membership, so private members of the org come back as CONTRIBUTOR.
 OUTSIDE = {"FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "CONTRIBUTOR", "NONE"}
+# The API reports the maintain role as write and triage as read.
+WRITE = {"admin", "write"}
 
 
 def request(url, token, data=None):
@@ -20,6 +25,18 @@ def request(url, token, data=None):
         return json.load(response)
 
 
+def has_write_access(repo_url, login, token, call):
+    """Return True when the author can push to the repository, such as an employee."""
+    url = repo_url + "/collaborators/" + urllib.parse.quote(login, safe="") + "/permission"
+    try:
+        result = call(url, token)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        raise
+    return (result or {}).get("permission") in WRITE
+
+
 def process(event, token, api_url="https://api.github.com", call=request):
     pr = event["pull_request"]
     user = pr.get("user") or {}
@@ -29,6 +46,8 @@ def process(event, token, api_url="https://api.github.com", call=request):
     if any(label.get("name") == "community" for label in pr.get("labels", [])):
         return
     repo_url = api_url.rstrip("/") + "/repos/" + event["repository"]["full_name"]
+    if has_write_access(repo_url, user["login"], token, call):
+        return
     label_url = repo_url + "/labels/community"
     try:
         call(label_url, token)
