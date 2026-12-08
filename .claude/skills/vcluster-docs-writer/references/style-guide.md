@@ -378,7 +378,13 @@ the other. A few habits keep accidental repetition out:
   fragments go and how to link from inside one. A fragment is still
   repetition to the reader, so each page that imports it needs the chunk.
 
-**Apply the edge-case test while you write.** An edge case is behavior off the
+**Apply the edge-case test while you write.** First identify limitations that
+change a choice or a step for this reader, as defined below. Keep those even
+when they're rare; the edge-case test doesn't apply to them. Ordinary facts,
+such as fields and defaults in a complete reference, are judged by the page's
+job, not by how often a reader uses them.
+
+An edge case is behavior off the
 path the page describes, such as an unusual input, a rare failure, or an
 interaction between two settings. Write it into the page only when at least one
 of these is true:
@@ -390,17 +396,20 @@ of these is true:
   success while it's incomplete.
 
 Otherwise, leave it out, or put it on a troubleshooting page if readers are
-likely to arrive there from a symptom. Each condition or exception you add to a
-sentence is its own edge case, so test each one.
+likely to arrive there from a symptom. For off-path behavior, test each
+condition or exception separately.
 
 **State a limitation only when it changes what the reader does.** That means
 the reader would otherwise rely on something the product doesn't do, and it
-changes a choice or a step on the page. Most task pages carry none. Pages about
+changes a choice or a step on the page. Pages about
 isolation, security, capacity, or recovery, and alpha or beta features, often
 carry several. The count doesn't decide it. Don't list gaps and bugs that change
 nothing the reader does. Report those to Engineering instead. When a limitation does belong on a page,
 put it where the reader makes the decision it affects, and don't cut it to make
 the page shorter.
+
+When changing these rules, run `../evals/writer-depth.md` and
+`../../docs-review/evals/depth-placement.md`.
 
 ## Page Templates
 

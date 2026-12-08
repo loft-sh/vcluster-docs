@@ -44,9 +44,12 @@ notes or the PR description, not on a published page.
 1. **List the readers.** Name each by role, the actor who holds the
    permission, such as platform admin, tenant admin, or project user. The roles
    and what each can do are on `docs/plan/roles-and-scopes.mdx`. Then use a
-   persona from Docs > Roles and personas in Notion to sharpen the job inside
+   persona from [Docs > Roles and personas](https://app.notion.com/p/3a5109408069816ca099c2dd6aef9309)
+   in Notion to sharpen the job inside
    the role, such as an evaluator, a security reviewer, or the operator doing
-   setup. Personas shape a page. Roles name the actor in a procedure.
+   setup. Personas shape a page. Roles name the actor in a procedure. If Notion
+   isn't accessible, use the repository's roles and state the assumed job in
+   your working notes or PR description. Don't invent a Notion persona.
 2. **Give each reader a job.** What do they arrive to do? One reader can have
    two jobs, such as deciding whether to adopt a feature and then setting it
    up.
@@ -61,9 +64,10 @@ notes or the PR description, not on a published page.
    where the reader makes the decision it affects, and state it in full there.
    Other pages link to it, or restate it briefly when their reader needs it
    at that point.
-   A requirement only the setup reader acts on, such as a setting on the
-   cluster or its project, belongs in the task page's "Before you begin", not
-   on the overview.
+   Keep requirements that determine whether the feature fits, such as supported
+   versions and required network reachability, on the overview too. Put the
+   instructions for meeting them, such as configuring a project setting, in
+   the task page's "Before you begin" or its steps.
 
 A map for a storage integration might look like this:
 
@@ -76,7 +80,8 @@ A map for a storage integration might look like this:
 
 Shared facts in that map would include the supported storage versions, at
 home on the overview where the reader decides, and the network access the
-storage needs. The setup page restates that requirement at the step that
+storage needs, also visible on the overview as an adoption requirement. The
+setup page restates that requirement at the step that
 depends on it, because a reader who arrives from search may not have read the
 overview.
 
@@ -117,10 +122,15 @@ page or splits along page types.
 
 ## Limitations
 
-Most features don't need a limitation on any page. Don't plan a limitations
-section by default, and don't carry every gap in the source material onto a
-page. Plan one when the reader would otherwise rely on something the product
-doesn't do, and it changes a choice or a step. The common case is an alpha or
-beta feature still under active development. Give each one a home where the
+Don't plan a limitations section by default, and don't carry every gap in the
+source material onto a page. Plan one when the reader would otherwise rely on
+something the product doesn't do, and it changes a choice or a step. Give
+each one a home where the
 reader makes the decision it affects. See "Repeat on Purpose" and "Document the
 Contract, Not the Implementation" in `style-guide.md`.
+
+## Checking changes to this guidance
+
+When changing reader planning or depth rules, run the cases in
+`../evals/writer-depth.md` as well as the depth and placement cases in
+`../../docs-review/evals/depth-placement.md`.

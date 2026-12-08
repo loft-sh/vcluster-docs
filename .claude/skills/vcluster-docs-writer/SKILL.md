@@ -47,7 +47,7 @@ See `references/style-guide.md` for complete writing guidelines.
 1. **Check if file is versioned** (`vcluster_versioned_docs/version-*/`)
    - ⚠️ **CRITICAL**: NEVER modify versioned docs unless explicitly requested
    - Only update files in main `vcluster/` folder for current docs
-2. **Check before adding.** Before you add a fact, limitation, or example, search the page and its siblings for it. If it's already stated where the reader needs it, link to it or leave it. If it's stated somewhere less useful, move it. Add a second copy only when the reader needs it in both places. New detail must pass the edge-case test in "Repeat on Purpose" in `references/style-guide.md`, and a new limitation must change a choice or a step for the page's reader.
+2. **Check before adding.** Before you add a fact, limitation, or example, search the page and its siblings for it. If it's already stated where the reader needs it, link to it or leave it. If it's stated somewhere less useful, move it. Add a second copy only when the reader needs it in both places. New detail must serve the page's job. Apply the edge-case test in "Repeat on Purpose" in `references/style-guide.md` only to off-path behavior. A limitation that changes a choice or a step stays documented even when it's rare; it doesn't need to pass the edge-case test.
 3. Run vale before and after edits:
    ```bash
    scripts/run_vale.sh <file-path>

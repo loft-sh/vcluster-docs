@@ -227,17 +227,22 @@ into the docs. Keep the evidence and the page apart.
   suggest shouldn't add them.
 - **Fix a wrong claim with the outcome.** When a claim is wrong, the correction is
   the behavior the reader sees, not an account of the code path that produces it.
-- **Correct at about the original length.** A suggested correction replaces the
+- **Aim for about the original length.** A suggested correction replaces the
   claim. It doesn't append a clause for every condition the source revealed.
-  State the common case plainly. Each extra condition goes through the
+  State the common case plainly. Preserve conditions needed to make the claim
+  accurate, including limitations that change a choice or a step. Those aren't
+  edge cases. Additional off-path behavior goes through the
   edge-case test in "Repeat on Purpose" in the writer skill's
   `references/style-guide.md`, and only the ones that pass reach the
-  suggestion. If the correct behavior can't be stated in about the same space,
-  say so in the report and leave the wording to the author.
+  suggestion. Accuracy takes priority over length. If a replacement needs more
+  space to preserve a necessary condition or mitigation, give the concise,
+  accurate replacement and explain why it grew in the report.
 - **Edge behavior stays in the report.** Branches, defaults, and "if it already
   exists" cases you check are evidence for a verdict. Report what you found.
-  Don't propose adding it to the page unless it passes the edge-case test, and
-  then say which condition it meets. If the source shows the product falls
+  Judge ordinary defaults by the page's job. Keep limitations that change a
+  choice or a step even when they're rare. Propose adding other off-path
+  behavior only when it passes the edge-case test, and say which condition it
+  meets. If the source shows the product falls
   short of something the page promises, report the claim as wrong. The fix is
   usually to narrow the promise, not to add a limitations note. See "Correct
   doesn't mean promised" for the question to ask Engineering.
@@ -255,6 +260,9 @@ into the docs. Keep the evidence and the page apart.
   depth and placement check in `docs-review/references/depth-and-placement.md`.
 
 ## Reporting
+
+When changing correction or publication guidance, run
+`evals/correction-depth.md`.
 
 Report per claim, not per file. For each one, give the claim as the page states
 it, the verdict, and the source that settles it as `path:line` at a named ref.

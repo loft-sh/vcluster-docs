@@ -51,8 +51,8 @@ expected output where possible.
 
 ## 6. Known limitations
 
-- Most features don't need this section. Include it for an alpha or beta
-  feature, or for a gap that changes whether or how a reader uses the feature.
+- Include this section for a gap that changes whether or how a reader uses
+  the feature, including relevant alpha or beta limitations.
   Don't list bugs that don't change what the reader does. Report those to
   Engineering instead.
 - Document limitations at the end of the page. If a step already states one in
