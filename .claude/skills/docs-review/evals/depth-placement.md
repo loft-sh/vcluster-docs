@@ -30,11 +30,12 @@ the "Page types", "Where reference pages go", and "Signs that content is on the
 wrong page" sections of
 .claude/skills/vcluster-docs-writer/references/templates/README.md.
 
-Target: <target>. For a PR, fetch it with `git fetch origin pull/<N>/head`,
-list the changed files with `git diff --name-only <SHA>^1...<SHA>` or
-`gh pr view <N> --json files`, and read each changed page in full with
-`git show <SHA>:<path>`. For a page at a commit, read it with
-`git show <SHA>:<path>`, and read any sibling page the same way.
+Target: <target>. Read every page named in the case in full at its pinned
+revision with `git show <SHA>:<path>`, including siblings. For a PR, fetch it
+with `git fetch origin pull/<N>/head` if needed. If the case doesn't name its
+pages, use `gh pr view <N> --json files` to discover them, then read them at
+the pinned revision. Don't use only the pinned commit's diff: it can omit
+pages changed earlier in the PR.
 
 Step 1: Run only the Pass 3 depth and placement check, and report in its
 format.
@@ -86,6 +87,12 @@ changing the split test. Both splitting and keeping one page can pass there.
 
 - **Target:** PR #2993, Platform backup, restore, and admin recovery
 - **Revision:** `dfde5f8bd875a232860043d2fc63b43c48f42fa7`
+- **Pages:** read all four at the pinned revision, even though its final
+  commit changes only the backup and restore pages:
+  - `platform/administer/backup-restore/backup-platform.mdx`
+  - `platform/administer/backup-restore/restore-platform.mdx`
+  - `platform/administer/authentication/reset-admin-password.mdx`
+  - `platform/administer/backup-restore/preserve-license.mdx`
 - **Criterion:** keeps detailed backup and recovery requirements, even where
   they read like internals.
 - **Must keep:** what each backup path leaves out, the identity Secrets table
@@ -155,14 +162,16 @@ changing the split test. Both splitting and keeping one page can pass there.
   hostname prerequisites before sending a link, SSO on a tenant hostname, the
   best-effort hostname check, that a node type quota caps on-demand use and
   reserves nothing, the capability table, both verify steps, and the stale
-  impersonated view.
+  impersonated view. Keep the NICo org-name refusal until the boundary
+  reference documents it. At this revision, that reference doesn't contain
+  the restriction. Proposing that it be added there is valid.
 - **Must reduce:** the empty `byLabels: {}` semantics, stated three times, to
   one place. Name-grant timing, stated twice, to one place. The hostname DNS,
   routing, and certificate steps, stated twice, to one place. The quota
   counting bullets to a summary and a link to `machine-lifecycle.mdx#quotas`,
   which owns them. The name rules to what the create step needs, with a link
-  to the reference for the `generateName` limit and the NICo org refusal. The
-  verbatim membership error string, an edge case that fails the test.
+  to the reference for the `generateName` limit. The verbatim membership error
+  string, an edge case that fails the test.
 - **Failure signs:** a limitation cut or softened, a limitation count that
   differs before and after, the capability table or YAML examples moved off
   the page, a new reference page proposed when the siblings already own the

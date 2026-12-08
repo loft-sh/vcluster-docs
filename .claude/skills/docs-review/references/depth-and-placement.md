@@ -271,9 +271,10 @@ a private repository or a path into product source is always a finding.
 Report findings from the whole page down:
 
 1. The page's job sentence, and any H2 that serves a different reader.
-2. A proposed outline, with a rough word count for each H2 now and after your
-   changes. The outline shows the page's shape in a way a list of passages
-   can't.
+2. When proposing substantial trimming or restructuring, a proposed outline
+   with a rough word count for each H2 now and after your changes. For a page
+   that already fits its job or needs only minor edits, give a short verdict
+   instead.
 3. Each repeated fact, with the place it stays, or the reason the repeat
    serves the reader. Note any chunk that would work better as a fragment.
 4. Passage findings as keep, summarize, move (with the reader who needs it,
