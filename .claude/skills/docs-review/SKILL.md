@@ -228,8 +228,8 @@ steps, from the whole page down: the page's job, repetition and ownership, then
 individual passages.
 
 Whatever it finds, limitations are never cut. A review that trims a real
-limitation has made the page less accurate, not more concise. Real limitations
-are rare, though, and the reference defines them.
+limitation has made the page less accurate, not more concise. Use the
+definition in the reference to identify them.
 
 ## Close out
 
