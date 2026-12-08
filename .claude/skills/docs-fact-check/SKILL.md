@@ -169,10 +169,12 @@ confirmed you read the right ref.
    license tier, a flag that only exists on one distribution. Ask which states the
    page's reader can be in, then check the claim holds in each. Static analysis
    is blind here, so this is where a human-read page beats a script.
-8. If you check rendered output on a deploy preview instead of source, put
-   `/next/` after the route base, as in `/docs/platform/next/...`. A bare
-   `/docs/platform/...` preview URL serves the released version, not the branch,
-   so the page you are checking is not the page you are looking at.
+8. If you check rendered output on a deploy preview instead of source, select
+   the docs version the PR changes. For example, changes to the Platform 4.12
+   snapshot use `/docs/platform/4.12.0/...`. Confirm the route against
+   `docusaurus.config.js`. A bare `/docs/platform/...` preview URL serves the
+   stable docs version, which may be a different docs tree from the one changed
+   by the PR.
 
 Engineer-authored pages are the common case, and they're usually right about
 intent and wrong about edge behavior. Give the happy path a quick read and spend
