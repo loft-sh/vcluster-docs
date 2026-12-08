@@ -38,7 +38,11 @@ def has_write_access(repo_url, login, token, call):
 
 
 def label_was_removed(repo_url, number, token, call, per_page=100, max_pages=10):
-    """Return True when someone has removed the community label from this PR before."""
+    """Return True when someone has removed the community label from this PR before.
+
+    A scan that hits max_pages is incomplete, so it also returns True: leaving a
+    label off is safer than undoing a maintainer's removal.
+    """
     for page in range(1, max_pages + 1):
         events = call(repo_url + "/issues/%d/events?per_page=%d&page=%d" % (number, per_page, page),
                       token) or []
@@ -47,7 +51,7 @@ def label_was_removed(repo_url, number, token, call, per_page=100, max_pages=10)
             return True
         if len(events) < per_page:
             return False
-    return False
+    return True
 
 
 def process(event, token, api_url="https://api.github.com", call=request):

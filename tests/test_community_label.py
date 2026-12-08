@@ -70,6 +70,15 @@ def test_removed_label_found_on_later_page():
     assert not any(c[0].endswith("/issues/3211/labels") for c in calls)
 
 
+def test_incomplete_event_scan_skips_label():
+    # Ten full pages, with the removal on page 11: the scan stops at its cap.
+    filler = [{"event": "committed"}] * 100
+    call, calls = fake_api(events=[filler] * 10 + [[unlabeled()]])
+    module.process(event(), "token", call=call)
+    assert len([c for c in calls if "/events?" in c[0]]) == 10
+    assert not any(c[0].endswith("/issues/3211/labels") for c in calls)
+
+
 def test_other_label_removed_still_labels():
     call, calls = fake_api(events=[[unlabeled("documentation")]])
     module.process(event(), "token", call=call)
