@@ -239,7 +239,7 @@ Create the resource and check its configuration:
 
 The dialect is required (`postgres` or `mysql`). On create, an omitted port defaults to 5432 or 3306 respectively. `caCert`, `sslMode`, and `identityProvider` live under `sharedDatabase`.
 
-`Configured=True` confirms payload validation. It doesn't establish database connectivity. The cluster's `DBConnectorSynced` condition reports provisioning results.
+`Configured=True` confirms payload validation. It doesn't establish database connectivity. The cluster's `DBConnectorSynced` condition reports provisioning results. See [Troubleshoot provisioning failures](#troubleshoot-provisioning-failures).
 
 ### Create a backing Secret directly
 
@@ -414,3 +414,48 @@ kubectl create -f ./new-vcis.json
 # wait for the new VCIs to be ready
 kubectl wait -f ./new-vcis.json --for=condition=Ready
 ```
+
+## Troubleshoot provisioning failures
+
+<VersionBadge platformVersion="v5.1.0"/>
+
+When the connector can't create or delete a cluster's database, the cluster's `DBConnectorSynced` condition is `False`. To check the condition's reason and message, run the following command on the control plane cluster:
+
+<InterpolatedCodeBlock
+  title="Show the database connector condition of a cluster"
+  language="bash"
+  code={"kubectl get virtualclusterinstances.management.loft.sh [[VAR:CLUSTER:my-cluster]] \\\n  --namespace [[VAR:PROJECT_NAMESPACE:p-my-project]] \\\n  -o jsonpath='{.status.conditions[?(@.type==\"DBConnectorSynced\")]}'"}
+/>
+
+For the following reasons, the condition hides the database error:
+
+| Reason | Meaning |
+| --- | --- |
+| `CreateConnectorManagerFailed` | The platform couldn't build a database client from the connector. |
+| `SyncExternalDatabaseFailed` | The platform couldn't create or update the cluster's database or user. |
+| `DeleteExternalDatabaseFailed` | The platform couldn't delete the cluster's database or user. |
+| `DatabaseInUse` | Another cluster still uses this cluster's database. |
+
+For `DatabaseInUse`, the condition message explains how to migrate the database to this cluster. For the other reasons in the table, it only names the connector and tells the user to ask a platform admin. The database error can contain the admin user, the database host and port, and the platform's egress IP. The platform doesn't show those details to users who can read the cluster. For any other reason, the condition message contains the full error.
+
+### Read the full error
+
+The platform records the full error as a `Warning` event on the connector Secret in the platform namespace. Users without access to the platform namespace can't read it. The event message has the form `cluster <namespace>/<name>: <error>`, and the platform truncates very long errors.
+
+To read the event, run the following command on the control plane cluster:
+
+<InterpolatedCodeBlock
+  title="List the database errors of a connector"
+  language="bash"
+  code={"kubectl get events --namespace [[VAR:PLATFORM_NAMESPACE:vcluster-platform]] \\\n  --field-selector involvedObject.kind=Secret,involvedObject.name=[[VAR:CONNECTOR:prod-db]],type=Warning"}
+/>
+
+In the platform UI, open the **Events** tab of the control plane cluster, and filter **Object** by `Secret/<connector-name>`.
+
+The event stays while the failures continue. After they stop, the control plane cluster's API server deletes the event when its event lifetime ends, one hour by default.
+
+Repeated failures for the same cluster and reason appear as one event. If the error changes while the failures continue, the event can keep showing the earlier error. The platform logs show the current error.
+
+### Confirm the fix
+
+After you fix the cause, the platform retries automatically. When provisioning succeeds, the `DBConnectorSynced` condition changes to `True`. Run the condition command again to confirm.
