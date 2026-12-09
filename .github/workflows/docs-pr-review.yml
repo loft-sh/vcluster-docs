@@ -1,0 +1,85 @@
+# Run the Docs Team's fact check and docs review on engineer docs PRs (ENGAI-462).
+#
+# The managed agent `docs-team-docs-pr-review` (loft-sh/ai-agents docs-team/) loads the
+# docs-fact-check and docs-review skills from the PR's base SHA and reads product source
+# through a read-only GitHub App. This workflow decides who gets reviewed, starts the
+# session through workload identity federation (no stored Anthropic key), and posts the
+# reply as one comment per head.
+#
+# pull_request_target runs this file and the script from main, never from the PR, and
+# nothing here checks out or executes PR code. The agent reads the PR through its own
+# read-only App token; this job's token can only comment on this repository.
+#
+# Skipped without starting a session: drafts, bot authors, Docs Team authors (djwfyi,
+# feorlen), PRs into branches other than main, and PRs with no .md or .mdx changes.
+# Force a run with the `ai-review` label. Rerun on a new push with a `/docs-review` comment.
+name: Docs PR review
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] -- main checkout only; PR content reaches only the read-only agent, never this job
+    types: [opened, reopened, ready_for_review, labeled]
+  issue_comment: # zizmor: ignore[dangerous-triggers] -- main checkout only; rerun limited to org members by author_association
+    types: [created]
+
+permissions: {}
+
+jobs:
+  gate:
+    if: >-
+      github.repository == 'loft-sh/vcluster-docs' &&
+      (github.event_name == 'pull_request_target' ||
+       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/docs-review')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      number: ${{ steps.decide.outputs.number }}
+    steps:
+      - name: Check out main's review script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Decide whether this PR gets a review
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/docs_pr_review.py gate
+
+  review:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    # Job level, not workflow level: an ordinary comment or label must not cancel a review.
+    concurrency:
+      group: docs-pr-review-${{ needs.gate.outputs.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Holds the four non-secret WIF ids. Its deployment branch policy allows main only, and
+    # the Docs Team workspace's federation rule trusts this environment's subject only.
+    environment: docs-pr-review
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - name: Check out main's review script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Run the fact check and docs review and post the result
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.gate.outputs.number }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          BUDGET_CENTS: ${{ vars.DOCS_PR_REVIEW_BUDGET_CENTS }}
+        run: python3 .github/scripts/docs_pr_review.py run
