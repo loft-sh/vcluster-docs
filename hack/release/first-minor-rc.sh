@@ -56,9 +56,11 @@ esac
 
 # No leading zeros, matching classify-version.sh. Patch must be 0 and the
 # prerelease exactly rc.1: rc.2+, patch RCs, alphas, betas and stable
-# releases all fall through.
+# releases all fall through. The leading v is optional here: a tag cut
+# without it (loft-enterprise 4.12.2-rc.1) fails the sync job loudly, but the
+# release still happened and the docs team still needs the notice.
 num='(0|[1-9][0-9]{0,4})'
-if ! [[ "${VERSION:-}" =~ ^v${num}\.${num}\.0-rc\.1$ ]]; then
+if ! [[ "${VERSION:-}" =~ ^v?${num}\.${num}\.0-rc\.1$ ]]; then
     no "not the first release candidate of a minor"
 fi
 

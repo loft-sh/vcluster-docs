@@ -44,8 +44,17 @@ setup() {
     done
 }
 
+@test "a first RC tagged without the leading v still notifies" {
+    EVENT=platform-released VERSION=5.1.0-rc.1 run "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"first_minor_rc=true"* ]]
+    [[ "$output" == *"line=v5.1"* ]]
+    [[ "$output" == *"version=5.1.0-rc.1"* ]]
+    [[ "$output" == *"release_url=https://github.com/loft-sh/loft-enterprise/releases/tag/5.1.0-rc.1"* ]]
+}
+
 @test "malformed versions do not notify and are not echoed" {
-    for version in "" 5.1.0-rc.1 v5.1.0-rc1 v5.1.0-rc.1x v05.1.0-rc.1 \
+    for version in "" vv5.1.0-rc.1 V5.1.0-rc.1 v5.1.0-rc1 v5.1.0-rc.1x v05.1.0-rc.1 \
         v5.01.0-rc.1 v5.1.00-rc.1 'v5.1.0-rc.1;id' $'v5.1.0-rc.1\nx=y' \
         'v5.1.0-rc.1 ' v123456.1.0-rc.1; do
         EVENT=platform-released VERSION=$version run "$SCRIPT"
