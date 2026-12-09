@@ -6,54 +6,65 @@
 # session through workload identity federation (no stored Anthropic key), and posts the
 # reply as one comment per head.
 #
-# pull_request_target runs this file and the script from main, never from the PR, and
-# nothing here checks out or executes PR code. The agent reads the PR through its own
-# read-only App token; this job's token can only comment on this repository.
+# A consumer of the unprivileged `Pull request events` relay, like backport-docs.yml: it runs
+# from the default branch, checks out only the resolver and the review script at github.sha,
+# and acts on the resolver's API-validated PR state. No PR code is checked out or run.
 #
-# Skipped without starting a session: drafts, bot authors, Docs Team authors (djwfyi,
-# feorlen), PRs into branches other than main, and PRs with no .md or .mdx changes.
-# Force a run with the `ai-review` label. Rerun on a new push with a `/docs-review` comment.
+# Reviewed: PRs into main when opened, reopened or marked ready for review. Skipped without
+# starting a session: drafts, bot authors, Docs Team authors (djwfyi, feorlen) and PRs with
+# no .md or .mdx changes. Adding the `ai-review` label forces a run; remove and re-add it to
+# run again after new pushes.
 name: Docs PR review
 
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] -- main checkout only; PR content reaches only the read-only agent, never this job
-    types: [opened, reopened, ready_for_review, labeled]
-  issue_comment: # zizmor: ignore[dangerous-triggers] -- main checkout only; rerun limited to org members by author_association
-    types: [created]
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- default-branch checkout and API-validated PR identity; no contributor code executes
+    workflows: ['Pull request events']
+    types: [completed]
 
 permissions: {}
 
 jobs:
   gate:
-    if: >-
-      github.repository == 'loft-sh/vcluster-docs' &&
-      (github.event_name == 'pull_request_target' ||
-       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/docs-review')))
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
       number: ${{ steps.decide.outputs.number }}
     steps:
-      - name: Check out main's review script
+      - name: Check out trusted resolver and review script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/actions/resolve-docs-pr-event
+            .github/scripts
+
+      - name: Resolve pull request event
+        id: event
+        uses: ./.github/actions/resolve-docs-pr-event # zizmor: ignore[self-repository] -- resolver comes from the explicit default-branch checkout above
+        with:
+          source-workflow: .github/workflows/pull-request-events.yaml
+          github-token: ${{ github.token }}
+          expected-base: main
+
       - name: Decide whether this PR gets a review
         id: decide
+        if: steps.event.outputs.eligible == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          RESOLVED_PR_EVENT_PATH: ${{ steps.event.outputs.event-path }}
         run: python3 .github/scripts/docs_pr_review.py gate
 
   review:
     needs: gate
     if: needs.gate.outputs.run == 'true'
-    # Job level, not workflow level: an ordinary comment or label must not cancel a review.
+    # Job level: only a review that will run joins the group, and a newer one replaces it.
     concurrency:
       group: docs-pr-review-${{ needs.gate.outputs.number }}
       cancel-in-progress: true
@@ -67,12 +78,13 @@ jobs:
       id-token: write
       pull-requests: write
     steps:
-      - name: Check out main's review script
+      - name: Check out the review script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts
+
       - name: Run the fact check and docs review and post the result
         env:
           GITHUB_TOKEN: ${{ github.token }}

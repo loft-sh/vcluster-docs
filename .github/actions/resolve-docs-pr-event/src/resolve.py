@@ -156,7 +156,7 @@ def resolve(api, payload, source, expected_base=''):
     # `display_title` is derived from the relay's run-name. It is untrusted
     # because the PR controls the relay event, so it may only narrow the
     # already API-validated current PR state below.
-    match = re.fullmatch(r'docs-pr-event:("(?:opened|edited|labeled|closed|reopened|synchronize)"):("(?:[^"\\]|\\.)*")', run.get('display_title', ''))
+    match = re.fullmatch(r'docs-pr-event:("(?:opened|edited|labeled|closed|reopened|synchronize|ready_for_review)"):("(?:[^"\\]|\\.)*")', run.get('display_title', ''))
     if not match:
         raise Invalid('invalid signal hint')
     signal_action, signal_label = (json.loads(value) for value in match.groups())

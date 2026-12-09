@@ -58,6 +58,35 @@ class PullRequestEventContract(unittest.TestCase):
                 self.assertNotIn('github.event.pull_request', text)
                 self.assertNotRegex(text, r'steps\.event\.outputs\.label(?![\w-])')
 
+    def test_docs_pr_review_consumes_the_relay_and_isolates_its_credentials(self):
+        workflow = load('docs-pr-review.yml')
+        self.assertEqual(workflow['on'], {'workflow_run': {'workflows': ['Pull request events'], 'types': ['completed']}})
+        self.assertEqual(workflow['permissions'], {})
+        gate, review = workflow['jobs']['gate'], workflow['jobs']['review']
+        self.assertIn("workflow_run.conclusion == 'success'", gate['if'])
+        self.assertIn("workflow_run.event == 'pull_request'", gate['if'])
+        # The gate reads only; the WIF identity and the comment token exist only in a job
+        # that a validated, eligible PR reached.
+        self.assertEqual(gate['permissions'], {'actions': 'read', 'contents': 'read', 'pull-requests': 'read'})
+        self.assertNotIn('environment', gate)
+        self.assertEqual(review['needs'], 'gate')
+        self.assertEqual(review['if'], "needs.gate.outputs.run == 'true'")
+        self.assertEqual(review['environment'], 'docs-pr-review')
+        self.assertEqual(review['permissions'], {'contents': 'read', 'id-token': 'write', 'pull-requests': 'write'})
+        for job in (gate, review):
+            checkout, = [step for step in job['steps'] if step.get('uses', '').startswith('actions/checkout@')]
+            self.assertRegex(checkout['uses'], r'^actions/checkout@[0-9a-f]{40}$')
+            self.assertEqual(checkout['with']['ref'], '${{ github.sha }}')
+            self.assertEqual(checkout['with']['persist-credentials'], 'false')
+        resolve = next(step for step in gate['steps'] if step.get('id') == 'event')
+        self.assertEqual(resolve['uses'], './.github/actions/resolve-docs-pr-event')
+        self.assertEqual(resolve['with']['expected-base'], 'main')
+        decide = next(step for step in gate['steps'] if step.get('id') == 'decide')
+        self.assertEqual(decide['if'], "steps.event.outputs.eligible == 'true'")
+        text = (ROOT / 'docs-pr-review.yml').read_text()
+        self.assertNotIn('github.event.pull_request', text)
+        self.assertNotIn('secrets.', text)
+
     def test_no_pull_request_target_in_github_configuration(self):
         for path in ROOT.parent.rglob('*'):
             if path.is_file() and path.suffix in {'.yml', '.yaml'}:

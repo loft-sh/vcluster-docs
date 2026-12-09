@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the Docs Team's docs-pr-review managed agent on a vcluster-docs PR (ENGAI-462).
 
-`gate` decides from the event alone whether a review runs, so skipped PRs never start a
-session. `run` signs in to the Docs Team workspace through workload identity federation
+`gate` runs after the repo's `Pull request events` relay and the resolve-docs-pr-event action:
+it decides from the resolver's API-validated PR state alone whether a review runs, so skipped
+PRs never start a session. `run` signs in to the Docs Team workspace through workload identity federation
 (no stored Anthropic key), runs the agent to idle, and posts its reply as one PR comment per
 head with this job's GITHUB_TOKEN. The agent itself has read-only GitHub access only.
 
@@ -20,8 +21,7 @@ from urllib.request import Request, urlopen
 
 DOCS_TEAM = {"djwfyi", "feorlen"}
 FORCE_LABEL = "ai-review"
-RERUN_COMMAND = "/docs-review"
-TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
+REVIEWED_ACTIONS = {"opened", "reopened", "ready_for_review"}
 MARKER = "<!-- docs-pr-review head="
 AGENT, ENVIRONMENT, VAULT = "docs-team-docs-pr-review", "docs-team", "docs-team"
 ANTHROPIC = "https://api.anthropic.com"
@@ -54,28 +54,20 @@ def is_docs_file(name):
     return name.endswith((".md", ".mdx"))
 
 
-def decide(event_name, event, files_of):
-    """(run, reason). `files_of(number)` lists the PR's changed paths, called only when needed."""
-    if event_name == "issue_comment":
-        issue, comment = event.get("issue") or {}, event.get("comment") or {}
-        if "pull_request" not in issue:
-            return False, "comment is not on a pull request"
-        if (comment.get("body") or "").strip().split(maxsplit=1)[:1] != [RERUN_COMMAND]:
-            return False, "comment is not the rerun command"
-        if comment.get("author_association") not in TRUSTED_ASSOCIATIONS:
-            return False, "rerun requested by someone outside the org"
-        number, forced = issue["number"], True
-    elif event_name == "pull_request_target":
-        pr = event["pull_request"]
-        if (pr.get("base") or {}).get("ref") != "main":
-            return False, "base branch is not main"
-        labels = {label["name"] for label in pr.get("labels") or []}
-        if event.get("action") == "labeled":
-            if (event.get("label") or {}).get("name") != FORCE_LABEL:
-                return False, "label is not the force label"
-            forced = True
-        else:
-            forced = FORCE_LABEL in labels
+def decide(event, files_of):
+    """(run, reason) for the resolver's synthetic `pull_request` event. The action and label
+    come from the relay's hint and the resolver has already checked them against the current
+    PR; the labels, draft state, author and base are the current API values.
+    `files_of(number)` lists the PR's changed paths, called only when needed."""
+    pr, action = event["pull_request"], event.get("action")
+    if (pr.get("base") or {}).get("ref") != "main":
+        return False, "base branch is not main"
+    if action == "labeled":
+        if (event.get("label") or {}).get("name") != FORCE_LABEL:
+            return False, "label is not the force label"
+        forced = True
+    elif action in REVIEWED_ACTIONS:
+        forced = FORCE_LABEL in {label["name"] for label in pr.get("labels") or []}
         if not forced:
             user = pr.get("user") or {}
             if pr.get("draft"):
@@ -84,10 +76,9 @@ def decide(event_name, event, files_of):
                 return False, "bot author"
             if user.get("login") in DOCS_TEAM:
                 return False, "Docs Team author"
-        number = pr["number"]
     else:
-        return False, f"unsupported event {event_name}"
-    if not any(is_docs_file(path) for path in files_of(number)):
+        return False, f"{action} is not a review trigger"
+    if not any(is_docs_file(path) for path in files_of(pr["number"])):
         return False, "no .md or .mdx changes"
     return True, "forced" if forced else "engineer docs PR"
 
@@ -109,16 +100,16 @@ def github_pages(token, path):
 
 
 def gate(env):
-    with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as handle:
+    with open(env["RESOLVED_PR_EVENT_PATH"], encoding="utf-8") as handle:
         event = json.load(handle)
     repo, token = env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"]
 
     def files_of(number):
         return [f["filename"] for f in github_pages(token, f"/repos/{repo}/pulls/{number}/files")]
 
-    run, reason = decide(env["GITHUB_EVENT_NAME"], event, files_of)
+    run, reason = decide(event, files_of)
     print(f"run={str(run).lower()} ({reason})")
-    number = (event.get("pull_request") or event.get("issue") or {}).get("number", "")
+    number = event["pull_request"]["number"]
     with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"run={str(run).lower()}\nnumber={number}\n")
 

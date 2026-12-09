@@ -1,6 +1,10 @@
-"""Offline tests for docs_pr_review.py: who gets reviewed, and what gets posted."""
+"""Offline tests for .github/scripts/docs_pr_review.py: who gets reviewed, and what gets posted."""
+import pathlib
+import sys
 import unittest
 from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / ".github" / "scripts"))
 
 import docs_pr_review as review
 from docs_pr_review import ReviewError, comment_body, decide
@@ -8,18 +12,14 @@ from docs_pr_review import ReviewError, comment_body, decide
 ENGINEER = {"login": "some-engineer", "type": "User"}
 
 
-def pr_event(action="opened", user=ENGINEER, draft=False, labels=(), label=None, base="main"):
-    event = {"action": action, "pull_request": {
+def event(action="opened", user=ENGINEER, draft=False, labels=(), label=None, base="main"):
+    """The resolver's synthetic event: current PR state plus the validated action hint."""
+    resolved = {"action": action, "number": 7, "pull_request": {
         "number": 7, "draft": draft, "user": user, "base": {"ref": base},
         "labels": [{"name": name} for name in labels]}}
     if label:
-        event["label"] = {"name": label}
-    return event
-
-
-def comment_event(body="/docs-review", association="MEMBER", on_pr=True):
-    issue = {"number": 7, **({"pull_request": {}} if on_pr else {})}
-    return {"issue": issue, "comment": {"body": body, "author_association": association}}
+        resolved["label"] = {"name": label}
+    return resolved
 
 
 def docs(_):
@@ -31,41 +31,38 @@ def no_docs(_):
 
 
 class Gate(unittest.TestCase):
-    def check(self, event, expected_run, files=docs, name="pull_request_target"):
-        run, reason = decide(name, event, files)
+    def check(self, resolved, expected_run, files=docs):
+        run, reason = decide(resolved, files)
         self.assertEqual(run, expected_run, reason)
-        return reason
 
-    def test_engineer_docs_pr_runs(self):
-        self.check(pr_event(), True)
-        self.check(pr_event(action="ready_for_review"), True)
+    def test_engineer_docs_pr_runs_when_it_opens_or_leaves_draft(self):
+        self.check(event(), True)
+        self.check(event(action="reopened"), True)
+        self.check(event(action="ready_for_review"), True)
 
     def test_skips_before_any_session(self):
-        self.check(pr_event(draft=True), False)
-        self.check(pr_event(user={"login": "dependabot[bot]", "type": "Bot"}), False)
-        self.check(pr_event(user={"login": "renovate[bot]", "type": "Bot"}), False)
-        self.check(pr_event(user={"login": "ops-dependency-updater[bot]", "type": "User"}), False)
-        self.check(pr_event(user={"login": "feorlen", "type": "User"}), False)
-        self.check(pr_event(user={"login": "djwfyi", "type": "User"}), False)
-        self.check(pr_event(), False, files=no_docs)
-        self.check(pr_event(base="v0.30"), False)
+        self.check(event(draft=True), False)
+        self.check(event(user={"login": "dependabot[bot]", "type": "Bot"}), False)
+        self.check(event(user={"login": "renovate[bot]", "type": "Bot"}), False)
+        self.check(event(user={"login": "ops-dependency-updater[bot]", "type": "User"}), False)
+        self.check(event(user={"login": "feorlen", "type": "User"}), False)
+        self.check(event(user={"login": "djwfyi", "type": "User"}), False)
+        self.check(event(), False, files=no_docs)
+        self.check(event(base="v0.30"), False)
+
+    def test_pushes_edits_and_closes_do_not_start_a_review(self):
+        for action in ("synchronize", "edited", "closed"):
+            self.check(event(action=action), False)
 
     def test_force_label_overrides_the_skips_but_not_content(self):
-        self.check(pr_event(action="labeled", label="ai-review",
-                            user={"login": "feorlen", "type": "User"}), True)
-        self.check(pr_event(action="labeled", label="ai-review", draft=True), True)
-        self.check(pr_event(user={"login": "djwfyi", "type": "User"}, labels=["ai-review"]), True)
-        self.check(pr_event(action="labeled", label="ai-review"), False, files=no_docs)
+        self.check(event(action="labeled", label="ai-review", labels=["ai-review"],
+                         user={"login": "feorlen", "type": "User"}), True)
+        self.check(event(action="labeled", label="ai-review", labels=["ai-review"], draft=True), True)
+        self.check(event(user={"login": "djwfyi", "type": "User"}, labels=["ai-review"]), True)
+        self.check(event(action="labeled", label="ai-review", labels=["ai-review"]), False, files=no_docs)
 
     def test_other_labels_do_not_start_a_review(self):
-        self.check(pr_event(action="labeled", label="backport"), False)
-
-    def test_rerun_comment(self):
-        self.check(comment_event(), True, name="issue_comment")
-        self.check(comment_event(body="/docs-review please"), True, name="issue_comment")
-        self.check(comment_event(body="looks good /docs-review"), False, name="issue_comment")
-        self.check(comment_event(association="NONE"), False, name="issue_comment")
-        self.check(comment_event(on_pr=False), False, name="issue_comment")
+        self.check(event(action="labeled", label="backport-v0.38", labels=["backport-v0.38"]), False)
 
 
 class Comment(unittest.TestCase):
