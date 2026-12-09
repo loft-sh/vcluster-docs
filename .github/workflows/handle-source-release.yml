@@ -47,16 +47,17 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  pull-requests: write
-  # id-token is used by the non-blocking drift-fix step's claude-code-action,
-  # matching check-annotation-drift.yml.
-  id-token: write
+permissions: {}
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      # id-token is used by the non-blocking drift-fix step's claude-code-action,
+      # matching check-annotation-drift.yml.
+      id-token: write
     steps:
       - name: Checkout docs
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -539,3 +540,44 @@ jobs:
             Channel: `${{ steps.classify.outputs.channel || 'n/a' }}`
             Target: `${{ steps.classify.outputs.target_folder || 'n/a' }}`
           webhook-url: ${{ secrets.DOCS_SYNC_SLACK_WEBHOOK_URL }}
+
+  # The docs team cuts the docs for a new minor once its first release
+  # candidate (vX.Y.0-rc.1) is out, so this job tells them in
+  # #docs-team-channel. It replaced a Slack workflow that matched "rc.1" in
+  # any #product-releases message and fired on an alpha whose release summary
+  # read "since v5.0.0-rc.1" (DEVOPS-2188). It runs apart from the sync job,
+  # so a classify skip or a failed generator never drops the notice.
+  # DOC-2095 can reuse the first_minor_rc output for the readiness agent.
+  first-minor-rc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: hack/release
+
+      - name: Detect the first release candidate of a minor
+        id: decide
+        env:
+          EVENT: ${{ github.event.action || inputs.event_type }}
+          VERSION: ${{ github.event.client_payload.version || inputs.version }}
+        run: bash hack/release/first-minor-rc.sh
+
+      # Only a real release dispatch notifies. A manual run re-runs docs
+      # generation for a release whose dispatch already sent the notice.
+      # DOCS_BACKPORT_SLACK_WEBHOOK_URL posts to #docs-team-channel; it moved
+      # there on 2026-11-20 so the whole docs team sees docs CI notices.
+      - name: Tell the docs team to cut the docs
+        if: steps.decide.outputs.first_minor_rc == 'true' && github.event_name == 'repository_dispatch'
+        uses: loft-sh/github-actions/.github/actions/ci-test-notify@ci-test-notify/v1 # zizmor: ignore[unpinned-uses] -- internal rolling action tag
+        with:
+          test-name: "First RC of ${{ steps.decide.outputs.product }} ${{ steps.decide.outputs.line }} is out, time to cut the docs"
+          status: info
+          details: |
+            Release: <${{ steps.decide.outputs.release_url }}|${{ steps.decide.outputs.version }}>
+          run-link-position: none
+          webhook-url: ${{ secrets.DOCS_BACKPORT_SLACK_WEBHOOK_URL }}
