@@ -123,7 +123,8 @@ class PullRequestEventContract(unittest.TestCase):
         steps = next(iter(load(CONSUMERS[2])['jobs'].values()))['steps']
         label = next(step for step in steps if step.get('name') == 'Label outside contributors')
         self.assertIn("github.run_attempt == '1'", label['if'])
-        self.assertIn('github.event.workflow_run.run_attempt == 1', label['if'])
+        self.assertIn("steps.event.outputs.first-run == 'true'", label['if'])
+        self.assertNotIn('workflow_run.run_attempt', label['if'])
         linear = next(step for step in steps if step.get('name') == 'Add missing Linear issue links')
         self.assertNotIn('run_attempt', linear['if'])
 

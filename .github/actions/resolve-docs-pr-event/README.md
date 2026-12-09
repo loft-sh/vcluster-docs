@@ -30,6 +30,7 @@ reading the PR comments used to detect an existing follow-up.
 | `pr-number` | PR number. |
 | `body-without-comments` | Current PR body with HTML comments removed. |
 | `follow-up-created` | Whether a trusted bot posted the follow-up marker or a legacy plain Linear issue URL. |
+| `first-run` | `true` when this signal attempt is the first that ran jobs. Approving a first-time contributor's fork run starts attempt 2 after an `action_required` attempt 1, and that still counts. Any other earlier attempt makes it a rerun. |
 
 The relay places the action and label in its run name. These are untrusted hints:
 they can narrow a consumer's work, but do not authorize it. The resolver checks

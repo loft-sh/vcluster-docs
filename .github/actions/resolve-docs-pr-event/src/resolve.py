@@ -223,7 +223,24 @@ def resolve(api, payload, source, expected_base=''):
     event = {'action': signal_action, 'number': pr['number'], 'pull_request': pr, 'repository': repo}
     if signal_action == 'labeled':
         event['label'] = {'name': signal_label}
-    return event, found
+    return event, found, first_execution(api, run_id, attempt)
+
+
+def first_execution(api, run_id, attempt):
+    """Return whether this signal attempt is the first one that ran jobs.
+
+    Approving a first-time contributor's fork run starts attempt 2; attempt 1
+    concluded action_required and ran nothing. Any other earlier attempt makes
+    this a rerun that replays the original event."""
+    if attempt > 3:
+        return False
+    for earlier in range(1, attempt):
+        run = mapping(api.get('/actions/runs/%d/attempts/%d' % (run_id, earlier)))
+        if run.get('id') != run_id or run.get('run_attempt') != earlier:
+            raise Invalid('invalid signal attempt')
+        if run.get('conclusion') != 'action_required':
+            return False
+    return True
 
 
 def write_values(values):
@@ -241,7 +258,7 @@ def write_result(result):
     if result is None:
         write_values({'eligible': 'false'})
         return
-    event, found = result
+    event, found, first_run = result
     encoded = json.dumps(event, ensure_ascii=True, separators=(',', ':'))
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=os.environ['RUNNER_TEMP'], prefix='docs-pr-event-', suffix='.json', delete=False) as f:
         f.write(encoded)
@@ -250,7 +267,7 @@ def write_result(result):
     write_values({'eligible': 'true', 'event-json': encoded, 'event-path': path,
                   'node-options': '--require=' + json.dumps(bootstrap), 'pr-number': str(event['number']),
                   'body-without-comments': re.sub(r'<!--.*?-->', '', event['pull_request'].get('body') or '', flags=re.DOTALL),
-                  'follow-up-created': 'true' if found else 'false'})
+                  'follow-up-created': 'true' if found else 'false', 'first-run': 'true' if first_run else 'false'})
 
 
 def main():

@@ -33,6 +33,7 @@ class FakeAPI:
         # GitHub returns no commit association for some fork PR heads (#3227).
         self.candidates = [] if fork else [{'number': 1, 'base': {'ref': 'main'}}]
         self.listed = None
+        self.attempts = {}
         self.comments = []
         self.paths = []
 
@@ -50,7 +51,7 @@ class FakeAPI:
     def get(self, path):
         self.paths.append(path)
         if path == '': return REPO
-        if path.startswith('/actions/runs/'): return self.run
+        if path.startswith('/actions/runs/'): return self.attempts.get(int(path.rsplit('/', 1)[-1]), self.run)
         if path.startswith('/actions/workflows/'): return {'id': 11, 'path': SOURCE}
         if path.startswith('/commits/'): return self.candidates
         if path.startswith('/pulls?'): return self.list_pulls(path)
@@ -72,7 +73,7 @@ def payload():
 
 @pytest.mark.parametrize('fork', [False, True])
 def test_matches_repo_or_fork(fork):
-    event, found = r.resolve(FakeAPI(fork), payload(), SOURCE)
+    event, found, _ = r.resolve(FakeAPI(fork), payload(), SOURCE)
     assert event['action'] == 'edited' and event['number'] == 1 and not found
 
 
@@ -87,7 +88,7 @@ def test_rejects_wrong_fork_and_base_repo():
 
 def test_fork_resolves_without_commit_association():
     api = FakeAPI(True)
-    event, _ = r.resolve(api, payload(), SOURCE)
+    event, *_ = r.resolve(api, payload(), SOURCE)
     assert event['number'] == 1 and event['pull_request']['head']['repo']['full_name'] == 'fork/docs'
     listing = next(path for path in api.paths if path.startswith('/pulls?'))
     assert parse_qs(urlsplit(listing).query)['head'] == ['fork:feature']
@@ -96,13 +97,13 @@ def test_fork_resolves_without_commit_association():
 def test_merged_fork_resolves_without_commit_association():
     api = FakeAPI(True); api.pr.update(merged=True, merge_commit_sha=B)
     api.run['display_title'] = 'docs-pr-event:"closed":""'
-    event, _ = r.resolve(api, payload(), SOURCE)
+    event, *_ = r.resolve(api, payload(), SOURCE)
     assert event['action'] == 'closed' and event['number'] == 1
 
 
 def test_head_listing_encodes_branch():
     api = FakeAPI(True); api.run['head_branch'] = api.pr['head']['ref'] = 'fix/a&state=open#b'
-    event, _ = r.resolve(api, payload(), SOURCE)
+    event, *_ = r.resolve(api, payload(), SOURCE)
     listing = next(path for path in api.paths if path.startswith('/pulls?'))
     assert event['number'] == 1 and 'fix%2Fa%26state%3Dopen%23b' in listing
     assert parse_qs(urlsplit(listing).query)['state'] == ['all']
@@ -123,6 +124,40 @@ def test_head_listing_pagination_fails_closed():
     api.listed = [{'number': 2, 'base': {'ref': 'main'}, 'head': {'sha': B, 'ref': 'feature', 'repo': {'full_name': 'fork/docs'}}}] * 100
     with pytest.raises(r.Invalid, match='pagination'): r.resolve(api, payload(), SOURCE)
     assert sum(path.startswith('/pulls?') for path in api.paths) == 3
+
+
+def approved(api, earlier):
+    api.run['run_attempt'] = 2
+    api.attempts[1] = dict(api.run, run_attempt=1, conclusion=earlier)
+    data = payload(); data['workflow_run']['run_attempt'] = 2
+    return data
+
+
+def test_first_attempt_is_first_run():
+    api = FakeAPI(True)
+    assert r.resolve(api, payload(), SOURCE)[2] is True
+    assert not any('/attempts/' in path and not path.endswith('/attempts/1') for path in api.paths)
+
+
+def test_approved_fork_run_is_first_run():
+    # Approving a first-time contributor's run starts attempt 2 (#3227).
+    api = FakeAPI(True); data = approved(api, 'action_required')
+    assert r.resolve(api, data, SOURCE)[2] is True
+
+
+def test_rerun_is_not_first_run():
+    api = FakeAPI(True); data = approved(api, 'success')
+    assert r.resolve(api, data, SOURCE)[2] is False
+    api = FakeAPI(True); api.run['run_attempt'] = 4
+    data = payload(); data['workflow_run']['run_attempt'] = 4
+    assert r.resolve(api, data, SOURCE)[2] is False
+    assert sum('/attempts/' in path for path in api.paths) == 1
+
+
+def test_earlier_attempt_identity_is_checked():
+    api = FakeAPI(True); data = approved(api, 'action_required')
+    api.attempts[1]['id'] = 99
+    with pytest.raises(r.Invalid, match='signal attempt'): r.resolve(api, data, SOURCE)
 
 
 def test_payload_head_repo_must_match():
@@ -155,7 +190,7 @@ def test_expected_base_and_merged_sha():
     assert r.resolve(api, payload(), SOURCE, 'main') is None
     api.pr.update(merged=True, merge_commit_sha=A); api.pr['head']['sha'] = B
     api.run['display_title'] = 'docs-pr-event:"closed":""'
-    event, _ = r.resolve(api, payload(), SOURCE, 'next')
+    event, *_ = r.resolve(api, payload(), SOURCE, 'next')
     assert event['action'] == 'closed'
 
 
@@ -168,7 +203,7 @@ def test_port_signal_action_and_label_are_preserved(action, label, labels, expec
     api = FakeAPI()
     api.pr.update(merged=True, merge_commit_sha=A, labels=[{'name': name} for name in labels])
     api.run['display_title'] = 'docs-pr-event:%s:%s' % (json.dumps(action), json.dumps(label))
-    event, _ = r.resolve(api, payload(), SOURCE)
+    event, *_ = r.resolve(api, payload(), SOURCE)
     assert event['action'] == expected
     if action == 'labeled':
         assert event['label'] == {'name': label}
@@ -204,7 +239,7 @@ def test_ambiguous_and_candidate_cap():
 def test_followup_dedupe(author, body, expected):
     api = FakeAPI(); api.pr['labels'] = [{'name': 'follow-up'}]
     api.comments = [{'user': {'login': author}, 'body': body}]
-    event, found = r.resolve(api, payload(), SOURCE)
+    event, found, _ = r.resolve(api, payload(), SOURCE)
     assert found == expected and event['pull_request']['labels'] == [{'name': 'follow-up'}]
 
 
@@ -229,6 +264,7 @@ def test_output_body_and_bridge(tmp_path, monkeypatch):
     text = (tmp_path / 'out').read_text()
     assert 'before\nafter\nghadelimiter_injection\n::error::x' in text
     assert '<!-- secret' not in text.split('body-without-comments<<', 1)[1]
+    assert text.split('first-run<<', 1)[1].split('\n', 2)[1] == 'true'
     path = next(tmp_path.glob('docs-pr-event-*'))
     node_options = text.split('node-options<<', 1)[1].split('\n', 2)[1]
     env = dict(os.environ, RESOLVED_PR_EVENT_PATH=str(path), NODE_OPTIONS=node_options)
