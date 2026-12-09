@@ -165,8 +165,8 @@ def resolve(api, payload, source, expected_base=''):
     if 'head_repository' in signal and not same(mapping(signal['head_repository']).get('full_name'), head_repo):
         raise Invalid('signal head repository mismatch')
     numbers = {}
-    for candidate in paged(api, '/commits/%s/pulls' % head):
-        candidate = mapping(candidate)
+
+    def add(candidate):
         number = candidate.get('number')
         base = mapping(candidate.get('base'))
         if not positive(number) or not isinstance(base.get('ref'), str) or not base['ref']:
@@ -174,6 +174,19 @@ def resolve(api, payload, source, expected_base=''):
         numbers.setdefault(number, set()).add(base['ref'])
         if len(numbers) > 10:
             raise Invalid('candidate limit exceeded')
+
+    for candidate in paged(api, '/commits/%s/pulls' % head):
+        add(mapping(candidate))
+    # The commit association can stay empty for a fork PR's head commit, so
+    # also list PRs by head owner and branch. Keep only candidates already on
+    # this head commit; the loop below validates each one again.
+    query = urllib.parse.urlencode({'state': 'all', 'head': head_repo.split('/', 1)[0] + ':' + branch})
+    for candidate in paged(api, '/pulls?' + query, max_pages=3):
+        candidate = mapping(candidate)
+        pr_head = candidate.get('head')
+        if isinstance(pr_head, dict) and isinstance(pr_head.get('repo'), dict) and (
+                pr_head.get('sha') == head or (candidate.get('merged_at') and candidate.get('merge_commit_sha') == head)):
+            add(candidate)
     matches = []
     for number, bases in numbers.items():
         pr = mapping(api.get('/pulls/%d' % number))
@@ -210,7 +223,24 @@ def resolve(api, payload, source, expected_base=''):
     event = {'action': signal_action, 'number': pr['number'], 'pull_request': pr, 'repository': repo}
     if signal_action == 'labeled':
         event['label'] = {'name': signal_label}
-    return event, found
+    return event, found, first_execution(api, run_id, attempt)
+
+
+def first_execution(api, run_id, attempt):
+    """Return whether this signal attempt is the first one that ran jobs.
+
+    Approving a first-time contributor's fork run starts attempt 2; attempt 1
+    concluded action_required and ran nothing. Any other earlier attempt makes
+    this a rerun that replays the original event."""
+    if attempt > 3:
+        return False
+    for earlier in range(1, attempt):
+        run = mapping(api.get('/actions/runs/%d/attempts/%d' % (run_id, earlier)))
+        if run.get('id') != run_id or run.get('run_attempt') != earlier:
+            raise Invalid('invalid signal attempt')
+        if run.get('conclusion') != 'action_required':
+            return False
+    return True
 
 
 def write_values(values):
@@ -228,7 +258,7 @@ def write_result(result):
     if result is None:
         write_values({'eligible': 'false'})
         return
-    event, found = result
+    event, found, first_run = result
     encoded = json.dumps(event, ensure_ascii=True, separators=(',', ':'))
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=os.environ['RUNNER_TEMP'], prefix='docs-pr-event-', suffix='.json', delete=False) as f:
         f.write(encoded)
@@ -237,7 +267,7 @@ def write_result(result):
     write_values({'eligible': 'true', 'event-json': encoded, 'event-path': path,
                   'node-options': '--require=' + json.dumps(bootstrap), 'pr-number': str(event['number']),
                   'body-without-comments': re.sub(r'<!--.*?-->', '', event['pull_request'].get('body') or '', flags=re.DOTALL),
-                  'follow-up-created': 'true' if found else 'false'})
+                  'follow-up-created': 'true' if found else 'false', 'first-run': 'true' if first_run else 'false'})
 
 
 def main():
