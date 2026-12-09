@@ -165,8 +165,8 @@ def resolve(api, payload, source, expected_base=''):
     if 'head_repository' in signal and not same(mapping(signal['head_repository']).get('full_name'), head_repo):
         raise Invalid('signal head repository mismatch')
     numbers = {}
-    for candidate in paged(api, '/commits/%s/pulls' % head):
-        candidate = mapping(candidate)
+
+    def add(candidate):
         number = candidate.get('number')
         base = mapping(candidate.get('base'))
         if not positive(number) or not isinstance(base.get('ref'), str) or not base['ref']:
@@ -174,6 +174,19 @@ def resolve(api, payload, source, expected_base=''):
         numbers.setdefault(number, set()).add(base['ref'])
         if len(numbers) > 10:
             raise Invalid('candidate limit exceeded')
+
+    for candidate in paged(api, '/commits/%s/pulls' % head):
+        add(mapping(candidate))
+    # The commit association can stay empty for a fork PR's head commit, so
+    # also list PRs by head owner and branch. Keep only candidates already on
+    # this head commit; the loop below validates each one again.
+    query = urllib.parse.urlencode({'state': 'all', 'head': head_repo.split('/', 1)[0] + ':' + branch})
+    for candidate in paged(api, '/pulls?' + query, max_pages=3):
+        candidate = mapping(candidate)
+        pr_head = candidate.get('head')
+        if isinstance(pr_head, dict) and isinstance(pr_head.get('repo'), dict) and (
+                pr_head.get('sha') == head or (candidate.get('merged_at') and candidate.get('merge_commit_sha') == head)):
+            add(candidate)
     matches = []
     for number, bases in numbers.items():
         pr = mapping(api.get('/pulls/%d' % number))

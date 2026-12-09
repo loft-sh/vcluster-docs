@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -29,9 +30,22 @@ class FakeAPI:
                    'base': {'ref': 'main', 'repo': {'full_name': 'org/docs'}},
                    'merged': False, 'merge_commit_sha': None, 'body': 'before\n<!-- secret\ntext -->after',
                    'labels': []}
-        self.candidates = [{'number': 1, 'base': {'ref': 'main'}}]
+        # GitHub returns no commit association for some fork PR heads (#3227).
+        self.candidates = [] if fork else [{'number': 1, 'base': {'ref': 'main'}}]
+        self.listed = None
         self.comments = []
         self.paths = []
+
+    def list_pulls(self, path):
+        # Mirrors GET /pulls?head=owner:branch, which filters on the PR head.
+        query = parse_qs(urlsplit(path).query)
+        assert query['state'] == ['all']
+        if self.listed is not None: return self.listed
+        head = self.pr['head']
+        owner = head['repo']['full_name'].split('/')[0] if isinstance(head.get('repo'), dict) else None
+        if query['head'] != ['%s:%s' % (owner, head['ref'])]: return []
+        summary = {key: value for key, value in self.pr.items() if key != 'merged'}
+        return [dict(summary, merged_at='2026-12-09T15:00:00Z' if self.pr['merged'] else None)]
 
     def get(self, path):
         self.paths.append(path)
@@ -39,6 +53,7 @@ class FakeAPI:
         if path.startswith('/actions/runs/'): return self.run
         if path.startswith('/actions/workflows/'): return {'id': 11, 'path': SOURCE}
         if path.startswith('/commits/'): return self.candidates
+        if path.startswith('/pulls?'): return self.list_pulls(path)
         if path.startswith('/pulls/'): return dict(self.pr, number=int(path.split('/')[-1]))
         if path.startswith('/issues/'): return self.comments
         raise AssertionError(path)
@@ -70,6 +85,46 @@ def test_rejects_wrong_fork_and_base_repo():
     assert r.resolve(api, payload(), SOURCE) is None
 
 
+def test_fork_resolves_without_commit_association():
+    api = FakeAPI(True)
+    event, _ = r.resolve(api, payload(), SOURCE)
+    assert event['number'] == 1 and event['pull_request']['head']['repo']['full_name'] == 'fork/docs'
+    listing = next(path for path in api.paths if path.startswith('/pulls?'))
+    assert parse_qs(urlsplit(listing).query)['head'] == ['fork:feature']
+
+
+def test_merged_fork_resolves_without_commit_association():
+    api = FakeAPI(True); api.pr.update(merged=True, merge_commit_sha=B)
+    api.run['display_title'] = 'docs-pr-event:"closed":""'
+    event, _ = r.resolve(api, payload(), SOURCE)
+    assert event['action'] == 'closed' and event['number'] == 1
+
+
+def test_head_listing_encodes_branch():
+    api = FakeAPI(True); api.run['head_branch'] = api.pr['head']['ref'] = 'fix/a&state=open#b'
+    event, _ = r.resolve(api, payload(), SOURCE)
+    listing = next(path for path in api.paths if path.startswith('/pulls?'))
+    assert event['number'] == 1 and 'fix%2Fa%26state%3Dopen%23b' in listing
+    assert parse_qs(urlsplit(listing).query)['state'] == ['all']
+
+
+def test_head_listing_skips_other_commits_and_deleted_forks():
+    api = FakeAPI(True)
+    api.listed = [{'number': 2, 'base': {'ref': 'main'}, 'head': {'sha': B, 'ref': 'feature', 'repo': {'full_name': 'fork/docs'}}},
+                  {'number': 3, 'base': {'ref': 'main'}, 'head': {'sha': A, 'ref': 'feature', 'repo': None}},
+                  {'number': 4, 'base': {'ref': 'main'}, 'merged_at': None, 'merge_commit_sha': A,
+                   'head': {'sha': B, 'ref': 'feature', 'repo': {'full_name': 'fork/docs'}}}]
+    assert r.resolve(api, payload(), SOURCE) is None
+    assert not any(path.startswith('/pulls/') for path in api.paths)
+
+
+def test_head_listing_pagination_fails_closed():
+    api = FakeAPI(True)
+    api.listed = [{'number': 2, 'base': {'ref': 'main'}, 'head': {'sha': B, 'ref': 'feature', 'repo': {'full_name': 'fork/docs'}}}] * 100
+    with pytest.raises(r.Invalid, match='pagination'): r.resolve(api, payload(), SOURCE)
+    assert sum(path.startswith('/pulls?') for path in api.paths) == 3
+
+
 def test_payload_head_repo_must_match():
     data = payload()
     data['workflow_run']['head_repository'] = {'full_name': 'other/docs'}
@@ -91,7 +146,7 @@ def test_rejects_nondefault_context(monkeypatch):
 def test_stale_head_and_candidate_base():
     api = FakeAPI(); api.pr['head']['sha'] = B
     assert r.resolve(api, payload(), SOURCE) is None
-    api.pr['head']['sha'] = A; api.candidates[0]['base']['ref'] = 'next'
+    api.pr['head']['sha'] = A; api.candidates[0]['base']['ref'] = 'next'; api.listed = []
     assert r.resolve(api, payload(), SOURCE) is None
 
 
