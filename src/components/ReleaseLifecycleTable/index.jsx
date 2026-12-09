@@ -1,7 +1,7 @@
 import React from 'react';
 import platformPartial from '!!raw-loader!@site/docs/_partials/platform_supported_versions.mdx';
 import vclusterPartial from '!!raw-loader!@site/docs/_partials/vcluster_supported_versions.mdx';
-import { joinLifecycle, filterPlatformRange } from './joinLifecycle';
+import { joinLifecycle, filterPlatformRange, datesMatch } from './joinLifecycle';
 import styles from './styles.module.css';
 
 // Rows come from the supported-versions partials at build time. Edit those
@@ -23,8 +23,12 @@ function ReleaseName({ row }) {
 //
 // `since` and `before` limit the Platform releases shown, for example
 // since="5.0" for the v5 line and before="5.0" for the v4 line.
+//
+// When every row's Platform and vCluster dates match, the table shows one EOS
+// and one EOL column instead of one per product. See datesMatch.
 export default function ReleaseLifecycleTable({ since, before }) {
   const rows = filterPlatformRange(allRows, { since, before });
+  const shared = datesMatch(rows);
   return (
     <div className={styles.wrapper}>
       <table className={styles.table}>
@@ -33,10 +37,19 @@ export default function ReleaseLifecycleTable({ since, before }) {
             <th>Platform</th>
             <th>Default vCluster</th>
             <th>Default Kubernetes</th>
-            <th>Platform EOS</th>
-            <th>Platform EOL</th>
-            <th>vCluster EOS</th>
-            <th>vCluster EOL</th>
+            {shared ? (
+              <>
+                <th>EOS</th>
+                <th>EOL</th>
+              </>
+            ) : (
+              <>
+                <th>Platform EOS</th>
+                <th>Platform EOL</th>
+                <th>vCluster EOS</th>
+                <th>vCluster EOL</th>
+              </>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -47,8 +60,12 @@ export default function ReleaseLifecycleTable({ since, before }) {
               <td>{row.kubernetes}</td>
               <td>{row.platformEos}</td>
               <td>{row.platformEol}</td>
-              <td>{row.vclusterEos}</td>
-              <td>{row.vclusterEol}</td>
+              {!shared && (
+                <>
+                  <td>{row.vclusterEos}</td>
+                  <td>{row.vclusterEol}</td>
+                </>
+              )}
             </tr>
           ))}
         </tbody>
@@ -63,28 +80,38 @@ export default function ReleaseLifecycleTable({ since, before }) {
               <dd>v{row.vcluster}</dd>
               <dt>Default Kubernetes</dt>
               <dd>{row.kubernetes}</dd>
+              {shared && (
+                <>
+                  <dt>EOS</dt>
+                  <dd>{row.platformEos}</dd>
+                  <dt>EOL</dt>
+                  <dd>{row.platformEol}</dd>
+                </>
+              )}
             </dl>
-            <table className={styles.dates}>
-              <thead>
-                <tr>
-                  <td />
-                  <th scope="col">EOS</th>
-                  <th scope="col">EOL</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">Platform</th>
-                  <td>{row.platformEos}</td>
-                  <td>{row.platformEol}</td>
-                </tr>
-                <tr>
-                  <th scope="row">vCluster</th>
-                  <td>{row.vclusterEos}</td>
-                  <td>{row.vclusterEol}</td>
-                </tr>
-              </tbody>
-            </table>
+            {!shared && (
+              <table className={styles.dates}>
+                <thead>
+                  <tr>
+                    <td />
+                    <th scope="col">EOS</th>
+                    <th scope="col">EOL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Platform</th>
+                    <td>{row.platformEos}</td>
+                    <td>{row.platformEol}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">vCluster</th>
+                    <td>{row.vclusterEos}</td>
+                    <td>{row.vclusterEol}</td>
+                  </tr>
+                </tbody>
+              </table>
+            )}
           </li>
         ))}
       </ul>

@@ -17,6 +17,7 @@ const {
   toIsoDate,
   compareVersions,
   filterPlatformRange,
+  datesMatch,
 } = require('../src/components/ReleaseLifecycleTable/joinLifecycle');
 
 const ROOT = path.join(__dirname, '..');
@@ -97,4 +98,32 @@ test('filterPlatformRange splits rows at a Platform version', () => {
   assert.deepEqual(versions(filterPlatformRange(rows, { since: '5.0' })), ['5.1', '5.0']);
   assert.deepEqual(versions(filterPlatformRange(rows, { before: '5.0' })), ['4.12', '4.9']);
   assert.deepEqual(versions(filterPlatformRange(rows)), ['5.1', '5.0', '4.12', '4.9']);
+});
+
+const dated = (platformEos, platformEol, vclusterEos, vclusterEol) =>
+  ({ platformEos, platformEol, vclusterEos, vclusterEol });
+
+test('datesMatch is true when every row shares EOS and EOL dates', () => {
+  assert.equal(datesMatch([
+    dated('2027-05-18', '2027-08-18', '2027-05-18', '2027-08-18'),
+    dated('2027-09-01', '2027-12-01', '2027-09-01', '2027-12-01'),
+  ]), true);
+});
+
+test('datesMatch is false when any row differs, so columns stay separate', () => {
+  assert.equal(datesMatch([
+    dated('2027-05-18', '2027-08-18', '2027-05-18', '2027-08-18'),
+    dated('2026-12-15', '2027-03-15', '2026-12-16', '2027-03-16'),
+  ]), false);
+  assert.equal(datesMatch([]), false);
+});
+
+// Only the v4 side is asserted. A future v5 pair that ships on different days
+// should fall back to separate columns, not fail CI.
+test('live partials: v4 table keeps separate date columns', () => {
+  const rows = joinLifecycle(
+    read('docs/_partials/platform_supported_versions.mdx'),
+    read('docs/_partials/vcluster_supported_versions.mdx'),
+  );
+  assert.equal(datesMatch(filterPlatformRange(rows, { before: '5.0' })), false);
 });

@@ -103,10 +103,20 @@ function filterPlatformRange(rows, { since, before } = {}) {
     (!before || compareVersions(row.platform, before) < 0));
 }
 
+// True when every row's Platform and default vCluster share EOS and EOL dates.
+// From Platform v5.0 and vCluster v0.38 both follow 6+3, so dates match when
+// the pair ships on the same day. The table then shows one EOS and one EOL
+// column. A pair that ships on different days keeps separate columns.
+function datesMatch(rows) {
+  return rows.length > 0 && rows.every((row) =>
+    row.platformEos === row.vclusterEos && row.platformEol === row.vclusterEol);
+}
+
 module.exports = {
   parseSupportedVersions,
   joinLifecycle,
   toIsoDate,
   compareVersions,
   filterPlatformRange,
+  datesMatch,
 };
