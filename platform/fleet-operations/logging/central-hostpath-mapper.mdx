@@ -14,7 +14,6 @@ import FeatureTable from '@site/src/components/FeatureTable';
 
 <FeatureTable names="vcluster-host-path-mapper" />
 
-
 Clusters on shared nodes require the HostPath Mapper for log collection. Log collectors such as Fluentd, the ELK stack, or Grafana Loki mount node host paths and use log filenames to match logs to pods. vCluster renames pods when it syncs them to the control plane cluster, so these collectors can't match the log files to the cluster's pods on their own. The HostPath Mapper creates symbolic links that map each cluster's pod and container names to their names on the control plane cluster.
 
 The per-cluster HostPath Mapper runs a DaemonSet in each cluster's namespace. This setup works well for small environments with few nodes and clusters.
@@ -24,16 +23,32 @@ As the number of nodes and clusters grows, the number of required DaemonSet pods
 The Central HostPath Mapper solves this problem. It installs a single DaemonSet on the control plane cluster. This DaemonSet manages host path remapping for all clusters on the platform. It reduces overhead and simplifies cluster management.
 
 :::warning Shared nodes only
-The HostPath Mapper, central or per cluster, works only for clusters on [shared nodes](/docs/vcluster/overview/architecture#shared-nodes), where tenant pods run on control plane cluster nodes.
+The HostPath Mapper, central or per cluster, works only for clusters on [shared nodes](/docs/vcluster/overview/architecture#shared-nodes), where the cluster's pods run on control plane cluster nodes.
 :::
 
-:::info Prerequisites
-To use this feature, install the Central HostPath Mapper on the control plane cluster. The component is available as a default **vCluster Platform App** in the **Apps** section. Install it before enabling the feature to ensure full capabilities are available.
-:::
+## Prerequisites
 
-:::warning Templates
-This feature is only configurable from the UI for clusters created without a template. When using a custom template that has the feature enabled, the UI doesn't display the configuration in **Advanced Control Plane** as described below. In this case, configure the feature using the CLI or by modifying the manifests.
-:::
+- A license that includes the HostPath Mapper. See the feature table above.
+- The `central-hostpath-mapper` App installed on each control plane cluster that runs
+  clusters on shared nodes. It's a default vCluster Platform App, in the **Apps** section,
+  and deploys one DaemonSet in the `central-hpm` namespace. Install it before you turn on
+  the feature for a cluster.
+- A log collector, such as Fluentd or Grafana Loki, that runs inside the cluster and reads
+  `/var/log/pods` or `/var/log/containers` from the node.
+
+## Turn on the Central HostPath Mapper
+
+The UI shows the **Host Path Mapper** setting only for clusters created without a template.
+For a cluster created from a template, set it in the cluster's `vcluster.yaml` instead:
+
+```yaml title="vcluster.yaml"
+controlPlane:
+  hostPathMapper:
+    enabled: true
+    central: true
+```
+
+For clusters created without a template, use the UI:
 
 <Tabs
   defaultValue="creation"
@@ -63,15 +78,12 @@ This feature is only configurable from the UI for clusters created without a tem
         **Host Path Mapper**.
       </Step>
       <Step>
-        Turn on <Label>Enable host path mapper</Label>. This adds the
-        `loft.sh/hpm-enabled` annotation to the template metadata, which syncs
-        automatically to the cluster on creation. It also sets
+        Turn on <Label>Enable host path mapper</Label>. This sets
         `enabled: true` and `central: true` under the [controlPlane.hostPathMapper](/docs/vcluster/configure/control-plane/components/host-path-mapper) field in the vcluster.yaml.
       </Step>
       <Step>
         Finish configuring anything else on your cluster,
-        then click 
-        <Button>Create Cluster</Button>.
+        then click <Button>Create Cluster</Button>.
       </Step>
     </Flow>
   </TabItem>
@@ -90,10 +102,9 @@ This feature is only configurable from the UI for clusters created without a tem
         **Host Path Mapper**.
       </Step>
       <Step>
-        Turn on <Label>Enable host path mapper</Label>. This adds the
-        `loft.sh/hpm-enabled` annotation to the template metadata, which syncs
-        automatically to the cluster on creation. It also sets
+        Turn on <Label>Enable host path mapper</Label>. This sets
         `enabled: true` and `central: true` under the [controlPlane.hostPathMapper](/docs/vcluster/configure/control-plane/components/host-path-mapper) field in the vcluster.yaml.
+        The change applies when you save.
       </Step>
       <Step>
         Finish configuring anything else on your cluster,
@@ -102,3 +113,28 @@ This feature is only configurable from the UI for clusters created without a tem
     </Flow>
   </TabItem>
 </Tabs>
+
+## Where collectors find the logs
+
+A log collector running inside the cluster keeps its usual host path mount, such as
+`/var/log/pods`. vCluster redirects that mount to a directory for the cluster on the node,
+and the Central HostPath Mapper fills it with symbolic links named after the cluster's own
+pods and containers. The collector then matches log files to pods the same way it would on
+a standalone Kubernetes cluster, with no extra configuration.
+
+On the node, the directory is `/tmp/vcluster/<namespace>/<cluster-name>/log/pods`, with
+`log/containers` next to it, where `<namespace>` is the cluster's namespace on the control
+plane cluster. You only need this path to debug the mapper from the node.
+
+## Verify
+
+1. On the control plane cluster, check that the mapper's DaemonSet has a ready pod on every
+   node:
+
+   ```bash
+   kubectl get daemonset -n central-hpm
+   ```
+
+1. In your logs backend, look for records from a pod in the cluster, labeled with the pod's
+   name inside the cluster. If none arrive, check that the collector mounts `/var/log/pods`
+   or `/var/log/containers` and that the cluster was saved with the mapper turned on.

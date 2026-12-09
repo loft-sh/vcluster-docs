@@ -160,7 +160,7 @@ spec:
 | Parameter | Default | Description |
 |---|---|---|
 | `destinationNamespace` | `observability` | Namespace for the collectors. It must contain the `metrics-writer` Secret. |
-| `project` | `default` | Argo CD project that owns the application. |
+| `project` | `default` | Argo CD AppProject that owns the application. This is an Argo CD setting, not your Platform project. It must name an AppProject that exists in Argo CD. `default` exists out of the box. |
 | `gatewaySecretName` | `metrics-writer` | Name of the Secret the collectors read the endpoint, token, and CA from. |
 | `otlpCaData` | _(empty)_ | PEM CA data used to verify the gateway serving certificate in place of the Secret's `ca.crt`. |
 | `collectionInterval` | `30s` | Scrape interval for the jobs the collectors scrape themselves. |
@@ -190,9 +190,10 @@ spec:
 ```
 
 The collectors stamp the request scope from the destination, so target a cluster
-for tenant-scoped writes or a control plane cluster for cluster-scoped writes. Set
+for cluster-scoped writes or a control plane cluster for writes scoped to the control plane
+cluster. Set
 `destination.cluster` instead of `destination.virtualCluster` to target a control plane
-cluster. Don't set `vcluster_platform_*` labels in collector configuration; the Write
+cluster. Don't set `vcluster_platform_*` labels in collector configuration. The Write
 Gateway owns that namespace. See [Protect platform labels](./configure-collectors-manually.mdx#protect-platform-labels) for
 the label rules, and [Gateway endpoints](./configure-collectors-manually.mdx#gateway-endpoints) for the scope headers
 the template sets on your behalf.
@@ -360,9 +361,15 @@ Check the Write Gateway metrics endpoint:
 ```bash
 CONNECTOR_ID=fleet-observability
 GATEWAY_POD=$(kubectl get pod -n vcluster-platform -l app.kubernetes.io/name=gateway,app.kubernetes.io/instance="$CONNECTOR_ID" -o jsonpath='{.items[0].metadata.name}')
-kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8889:8889
-curl http://127.0.0.1:8889/metrics
+kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8889:8889 &
+PF_PID=$!
+curl -s --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8889/metrics \
+  | grep 'vcluster_observability_gateway_writegateway_auth_decisions_total'
+kill $PF_PID
 ```
+
+The series with `outcome="allowed"` grows as the gateway accepts writes. It confirms the
+gateway authorized the writes, not that they reached the backend.
 
 Then query through the Query Proxy as described in
 [Query fleet metrics](./query-fleet-metrics.mdx).
