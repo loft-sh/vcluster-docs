@@ -1,0 +1,482 @@
+---
+title: Set up WEKA storage for tenants
+sidebar_label: Set up WEKA storage
+sidebar_position: 1
+description: Connect a WEKA system to vCluster Platform, define a storage profile, and give a tenant volumes for its clusters and bare metal instances.
+toc_max_heading_level: 2
+---
+
+import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
+import PageVariables from '@site/src/components/PageVariables';
+import NavStep from '@site/src/components/NavStep';
+import Button from '@site/src/components/Button';
+import Label from '@site/src/components/Label';
+
+:::warning Alpha
+WEKA storage is an alpha feature in vCluster Platform v5.1. Its resources, fields, and behavior can change before general availability.
+To join the early access program, contact vCluster Labs or your WEKA account team.
+:::
+
+This guide gives one tenant WEKA storage from start to finish.
+You connect a WEKA system, define a class of storage, and create a volume for the tenant.
+Then a cluster claims space from that volume, and a bare metal instance mounts it.
+Platform admins create connectors, profiles, accounts, and volumes.
+Project users attach volumes to their clusters and create claims.
+
+For how the integration works and what it isolates, see [WEKA with vCluster Platform](../../integrations/weka.mdx).
+
+Run every `kubectl` command in this guide as a platform admin, against the platform's management API, unless a step says otherwise.
+To get a kubeconfig for it, run `vcluster platform connect management --print`.
+
+## Before you begin
+
+- A WEKA system, tenant nodes, and a platform that meet the [requirements](../../integrations/weka.mdx#requirements).
+- A tenant with a project. See [Create and configure tenants](../../tenants/manage-tenants/create-and-configure-tenants.mdx).
+- To attach storage to a cluster, a cluster in one of the tenant's projects.
+- To mount storage on an instance, a node provider with a node type for instances outside a cluster. See [Independently provisioned instances](../deploy/independently-provisioned-machines.mdx).
+
+Set these values to match your environment.
+The commands and manifests in this guide use them.
+They assume the default project namespace, which is the project name with a `p-` prefix.
+
+<PageVariables
+  TENANT="acme"
+  PROJECT="acme-training"
+  CONNECTOR="weka-prod"
+  PROFILE="standard"
+  VOLUME="acme-datasets"
+  CLUSTER="training"
+  MOUNT_PATH="/mnt/datasets"
+/>
+
+## 1. Connect the WEKA system
+
+Create a storage connector.
+It holds WEKA's management endpoints and the ClusterAdmin credential, which the platform keeps to itself.
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="weka-connector.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: Connector\n' +
+    'metadata:\n' +
+    '  name: [[GLOBAL:CONNECTOR]]\n' +
+    'spec:\n' +
+    '  displayName: WEKA production\n' +
+    '  storage:\n' +
+    '    provider: weka\n' +
+    '    weka:\n' +
+    '      # Management endpoints of the WEKA backends, comma separated.\n' +
+    '      # List two or more so the platform can fail over between them.\n' +
+    '      endpoints: [[VAR:ENDPOINTS:https://weka-01.example.com:14000,https://weka-02.example.com:14000]]\n' +
+    '      # A WEKA user with the ClusterAdmin role.\n' +
+    '      username: [[VAR:WEKA_USER:admin]]\n' +
+    '      password: [[VAR:WEKA_PASSWORD:<cluster-admin-password>]]\n' +
+    '      # The PEM bundle that verifies the management certificate.\n' +
+    '      caData: |\n' +
+    '        -----BEGIN CERTIFICATE-----\n' +
+    '        ...\n' +
+    '        -----END CERTIFICATE-----\n' +
+    '      # Starts the name of every WEKA tenant the platform creates,\n' +
+    '      # so several platforms can share one WEKA system.\n' +
+    '      tenantPrefix: [[VAR:TENANT_PREFIX:vcp-]]\n' +
+    '      # The WEKA client that the platform runs on the storage nodes of clusters.\n' +
+    '      # Every field is optional.\n' +
+    '      client:\n' +
+    '        # Must match the WEKA version of the storage system.\n' +
+    '        image: quay.io/weka.io/weka-in-container:[[VAR:WEKA_VERSION:5.1.34]]\n' +
+    '        # The NIC the client uses for data. Without dataInterface or dataSubnet,\n' +
+    '        # the client runs over UDP on the node\'s primary NIC.\n' +
+    '        dataInterface: [[VAR:DATA_INTERFACE:ens5]]'}
+/>
+
+```bash
+kubectl apply -f weka-connector.yaml
+```
+
+The `client` section can also set a node selector, which replaces the default `weka.io/supports-clients=true` label.
+A change to the `client` section creates a new WEKA client on every cluster that attaches storage from this connector.
+Running pods keep their mounts while the client changes.
+On each node, the new client takes over once the workloads that use the volume stop.
+Check that your nodes can host the new client settings first, such as enough hugepages for its cores.
+A setting a node can't host leaves it without a client, and new mounts fail until you revert the change.
+
+You can't change the provider after you create the connector.
+You can't change the tenant prefix while any storage account uses the connector.
+
+Check that the platform can log in to WEKA:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get connectors.management.loft.sh [[GLOBAL:CONNECTOR]] \\\n' +
+    '  -o jsonpath=\'{.status.conditions[?(@.type=="Connected")].status}\''}
+/>
+
+The command prints `True` once the platform reaches WEKA and logs in.
+When it prints `False`, the condition's reason is `Unreachable` when WEKA didn't answer, or `Refused` when WEKA rejected the login.
+
+You can also create the connector in the platform UI.
+Go to <NavStep>Secrets & Credentials > Connectors</NavStep>, click the <Label>Storage Providers</Label> tab if it's shown, and click <Button>Connect Storage</Button>.
+
+## 2. Let the tenant use the connector
+
+A tenant gets storage only from a connector it may use, so grant it before you create the tenant's first volume.
+
+One WEKA system usually serves many tenants, so grant the connector by name rather than assigning it to one tenant:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl patch tenants.management.loft.sh [[GLOBAL:TENANT]] --type=merge \\\n' +
+    '  -p \'{"spec":{"connectors":{"enabled":true,"allow":{"byName":["[[GLOBAL:CONNECTOR]]"],"byLabels":null}}}}\''}
+/>
+
+A merge patch replaces the whole `byName` list, so include every connector the tenant should keep.
+For label-based grants, and for how to verify a grant, see [Grant use to a tenant](../../integrations/connectors-extensions/connectors/manage.mdx#grant-use-to-a-tenant).
+
+If you withdraw the grant later, running workloads keep their volumes.
+New attaches and new instances that ask for storage on the connector are refused.
+
+## 3. Define a storage profile
+
+A profile is a class of storage on one connector.
+It contains WEKA's own settings, which the platform sends to WEKA's API as they are.
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="weka-profile.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: StorageProfile\n' +
+    'metadata:\n' +
+    '  name: [[GLOBAL:PROFILE]]\n' +
+    'spec:\n' +
+    '  connectorRef: [[GLOBAL:CONNECTOR]]\n' +
+    '  description: Shared filesystems for training data\n' +
+    '  # posix is WEKA\'s native client.\n' +
+    '  protocols: [posix]\n' +
+    '  weka:\n' +
+    '    # Settings for the tenant\'s WEKA tenant.\n' +
+    '    tenant:\n' +
+    '      max_iops: [[VAR:MAX_IOPS:200000]]\n' +
+    '    # Settings for each filesystem created from this profile.\n' +
+    '    filesystem:\n' +
+    '      group_name: default\n' +
+    '      # Lets each claim in a cluster be a directory of its own.\n' +
+    '      auth_required: false'}
+/>
+
+```bash
+kubectl apply -f weka-profile.yaml
+```
+
+Keep these rules in mind when you write a profile:
+
+- **Leave out names, sizes, quotas, and credentials.** The platform fills them in. A value you write for `total_quota`, `ssd_quota`, or `total_capacity` goes to WEKA as written, so it doesn't follow the tenant's volumes.
+- **WEKA tenant settings come from the first volume.** The platform creates a tenant's storage account and WEKA tenant with its first volume on the connector. It copies that volume's profile settings into the account, so a later profile change doesn't reach existing accounts. After creation, WEKA updates only the quota settings, `total_quota` and `ssd_quota`. A change to any other setting in the account isn't applied, and the account's `Synced` condition names the setting.
+- **Volumes keep their settings.** A change to a profile applies to volumes you create after it.
+- **Client-mode options belong on the node type.** The platform refuses a profile that sets WEKA mount options that describe the instance, such as `net` and `num_cores`. See [Mount a volume on a bare metal instance](#6-mount-a-volume-on-a-bare-metal-instance).
+- **A filesystem that requires a mount token limits clusters.** With `auth_required: true`, a cluster gets only the whole-filesystem StorageClass for the volume. If such a volume is first in a cluster's list, the cluster gets no default StorageClass, and `StorageAttached` reports `NoDefaultStorageClass`.
+
+### Give one tenant different WEKA tenant settings
+
+To give one tenant settings that differ from the profile, such as a lower IOPS limit, create its storage account before its first volume:
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="weka-account.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: StorageAccount\n' +
+    'metadata:\n' +
+    '  name: [[GLOBAL:TENANT]]--[[GLOBAL:CONNECTOR]]\n' +
+    '  labels:\n' +
+    '    tenant.vcluster.com/exclusive-to: [[GLOBAL:TENANT]]\n' +
+    'spec:\n' +
+    '  connectorRef: [[GLOBAL:CONNECTOR]]\n' +
+    '  # Used only when you leave out the weka section below.\n' +
+    '  # When you set that section, it replaces the profile\'s tenant settings.\n' +
+    '  profile: [[GLOBAL:PROFILE]]\n' +
+    '  # Delete removes the WEKA tenant and its users when you delete\n' +
+    '  # the account. Retain keeps them, and their capacity stays reserved on WEKA.\n' +
+    '  deletionPolicy: Delete\n' +
+    '  weka:\n' +
+    '    tenant:\n' +
+    '      max_iops: [[VAR:TENANT_MAX_IOPS:50000]]'}
+/>
+
+```bash
+kubectl apply -f weka-account.yaml
+```
+
+A tenant has one storage account per connector.
+
+## 4. Create a volume for the tenant
+
+A volume is one WEKA filesystem of a given size, assigned to one tenant.
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="weka-volume.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: StorageVolume\n' +
+    'metadata:\n' +
+    '  name: [[GLOBAL:VOLUME]]\n' +
+    '  labels:\n' +
+    '    # Assigns the volume to one tenant. You can\'t change the assignment later.\n' +
+    '    tenant.vcluster.com/exclusive-to: [[GLOBAL:TENANT]]\n' +
+    'spec:\n' +
+    '  displayName: Training datasets\n' +
+    '  profile: [[GLOBAL:PROFILE]]\n' +
+    '  size: [[VAR:SIZE:2Ti]]\n' +
+    '  # Uncomment to encrypt the filesystem at rest. You can set it only at creation,\n' +
+    '  # and WEKA must have an external key manager.\n' +
+    '  # encrypted: true'}
+/>
+
+```bash
+kubectl apply -f weka-volume.yaml
+```
+
+Wait for the volume to become available:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get storagevolumes.management.loft.sh [[GLOBAL:VOLUME]] \\\n' +
+    '  -o jsonpath=\'{.status.phase}\''}
+/>
+
+The volume is `Pending` while the platform creates the WEKA tenant, users, and filesystem.
+It turns `Available` once the filesystem is ready.
+A `Failed` volume names the cause in `status.reason` and `status.message`.
+See [Volume status reasons](#volume-status-reasons) for what each reason means.
+
+To grow a volume, raise `spec.size`.
+The platform raises the WEKA tenant's quota to cover the new size, then grows the volume.
+
+In the platform UI, volumes are under <NavStep>Bare Metal > Storage</NavStep>.
+Click <Button>Create Storage</Button> to create one there.
+
+## 5. Attach the volume to a cluster
+
+A project user with access to the cluster can do this step.
+
+Name the volume in the cluster's `vcluster.com/storage-volumes` annotation.
+Attaching is API only in this release.
+The API refuses the annotation up front, so the attach never starts, when a volume it adds:
+
+- Isn't `Available`, such as one that's still `Pending`.
+- Is on a different WEKA system than the cluster's other volumes.
+- Is on a connector the tenant may no longer use.
+
+It also refuses the annotation on an externally managed cluster.
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl annotate virtualclusterinstances.management.loft.sh [[GLOBAL:CLUSTER]] -n p-[[GLOBAL:PROJECT]] \\\n' +
+    '  --overwrite vcluster.com/storage-volumes=[[GLOBAL:VOLUME]]'}
+/>
+
+The value is an ordered, comma-separated list of volume names, such as `acme-datasets,acme-scratch`.
+Write the whole list each time.
+The first volume in the list gives the cluster its default StorageClass.
+If it can't attach, the first volume that does gives it.
+Set the annotation on the cluster itself.
+A cluster template can't set it, because the API refuses the annotation in a template.
+
+The platform then installs the WEKA operator, starts the WEKA client on the labeled nodes, and writes the CSI credential into the cluster.
+A cluster that isn't ready, such as a sleeping one, gets its storage once it's ready.
+Check that the driver is running:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get virtualclusterinstances.management.loft.sh [[GLOBAL:CLUSTER]] -n p-[[GLOBAL:PROJECT]] \\\n' +
+    '  -o jsonpath=\'{.status.conditions[?(@.type=="StorageAttached")].status}\''}
+/>
+
+It prints `True` once the WEKA client and CSI driver run.
+While the client starts, it prints `False` with the reason `ClientProgressing`, which clears on its own.
+Each attached volume lists the cluster in its `status.usedBy`, with the StorageClass the cluster uses and whether it's the default.
+
+When it prints `False`, the condition's reason says why.
+These reasons cover problems that come up after the API accepts the annotation.
+Common reasons include:
+
+| Reason | What to do |
+| --- | --- |
+| `WaitingForTenantCluster` | The cluster isn't ready, such as while it sleeps. Storage attaches once it's ready. |
+| `UnsupportedCluster` | Storage needs a cluster on private nodes or with a standalone control plane. |
+| `FeatureNotAllowed` | The license needs the `apps` feature. |
+| `OwnerRequired` | Set an owner on the cluster or its project. |
+| `StorageNotAvailable` | A volume that was already attached stopped being `Available`. Check its [status reason](#volume-status-reasons). The cluster keeps the volume meanwhile. |
+| `ConnectorUnusable` | The tenant may no longer use an attached volume's connector. The cluster keeps the volume. Grant the tenant use of the connector again. |
+| `ClientNoNodes` | Label the nodes that run the WEKA client `weka.io/supports-clients=true`, or match the connector's node selector. |
+| `ClientNoDriver` | The WEKA client is still fetching or building its kernel driver on a node. This normally clears within a few minutes. If it persists, WEKA has no driver for that node's kernel. Use a supported kernel, or set `client.driversBuildId` on the connector. |
+| `DeployConflict` | The cluster's template already deploys the WEKA operator. Remove it from the template. |
+
+When the attach gives the cluster a default StorageClass, it removes the default mark from the cluster's own `local-path` class.
+The mark returns once no attached volume gives the cluster a default class.
+If the first volume's filesystem requires a mount token, the cluster gets no default class at all, and no later volume takes over.
+`StorageAttached` stays `True` with the reason `NoDefaultStorageClass`, and claims must name `<volume>.filesystem`.
+
+### Claim storage inside the cluster
+
+A project user with access to the cluster can do this step.
+Connect to the cluster:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'vcluster platform connect vcluster [[GLOBAL:CLUSTER]] --project [[GLOBAL:PROJECT]]'}
+/>
+
+Create a claim. The platform names each volume's StorageClass after the volume, so set `storageClassName` to the volume name. The claim's own name can be anything:
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="weka-claim.yaml"
+  code={'apiVersion: v1\n' +
+    'kind: PersistentVolumeClaim\n' +
+    'metadata:\n' +
+    '  name: [[VAR:CLAIM:datasets]]\n' +
+    'spec:\n' +
+    '  accessModes: [ReadWriteMany]\n' +
+    '  storageClassName: [[GLOBAL:VOLUME]]\n' +
+    '  resources:\n' +
+    '    requests:\n' +
+    '      storage: [[VAR:CLAIM_SIZE:100Gi]]'}
+/>
+
+```bash
+kubectl apply -f weka-claim.yaml
+kubectl get pvc
+```
+
+The claim shows `Bound` once its directory exists.
+The claim becomes a directory in the volume's filesystem, with a quota of the claim's size.
+Other claims draw from the same volume, each with a quota of its own.
+Deleting the claim deletes its directory and the data in it.
+
+To bind the whole filesystem as one claim instead, use the StorageClass named `<volume>.filesystem`, such as `acme-datasets.filesystem`.
+This StorageClass is never the cluster's default, so name it in the claim.
+
+## 6. Mount a volume on a bare metal instance
+
+An instance outside a cluster mounts volumes at first boot.
+Name each volume and its mount path in the `vcluster.com/storage-mounts` property, as comma-separated `<volume>:<path>` pairs:
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="weka-instance.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: NodeClaim\n' +
+    'metadata:\n' +
+    '  name: [[VAR:INSTANCE:acme-gpu-01]]\n' +
+    '  namespace: p-[[GLOBAL:PROJECT]]\n' +
+    'spec:\n' +
+    '  providerRef: [[VAR:NODE_PROVIDER:metal3-provider]]\n' +
+    '  typeRef: [[VAR:NODE_TYPE:metal3-provider.gpu-node]]\n' +
+    '  properties:\n' +
+    '    vcluster.com/storage-mounts: [[GLOBAL:VOLUME]]:[[GLOBAL:MOUNT_PATH]]'}
+/>
+
+```bash
+kubectl apply -f weka-instance.yaml
+```
+
+You can also pick the volumes and their paths when you create the instance in the platform UI.
+
+Each volume mounts its entire filesystem at its path, not a directory within it as a cluster claim does. The mount returns after a reboot.
+To check, connect to the instance over SSH and look for the mount:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'findmnt [[GLOBAL:MOUNT_PATH]]'}
+/>
+
+If a volume isn't `Available`, or the tenant may no longer use its connector, the platform holds the instance back.
+The instance's status reports why.
+
+To pass WEKA client-mode options, such as `num_cores=1` or `net=udp`, set them on the node type in the `vcluster.com/storage-client-options` property.
+
+The mount step runs once.
+To add or remove a volume, create a new instance.
+An instance that joins a cluster gets its storage through the cluster instead.
+
+## 7. Detach and delete storage
+
+**Detach a volume from a cluster.** Remove its name from the cluster's `vcluster.com/storage-volumes` annotation.
+To detach the last volume, remove the annotation:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl annotate virtualclusterinstances.management.loft.sh [[GLOBAL:CLUSTER]] -n p-[[GLOBAL:PROJECT]] vcluster.com/storage-volumes-'}
+/>
+
+The platform refuses the detach while a claim is bound to the volume, or while a deleted claim's directory is still being removed, so delete those claims first.
+It also refuses the detach while it can't reach the cluster to check for claims, so wake a sleeping cluster first.
+Deleting a claim on the volume's own StorageClass also deletes its directory and the data in it.
+A detach removes the volume's StorageClasses from the cluster.
+Detaching the cluster's last volume also removes the WEKA operator, the WEKA client, and the credentials.
+The volume and its data remain.
+
+:::danger Deleting a volume deletes its data
+Deleting a `StorageVolume` deletes its WEKA filesystem and every file in it.
+The platform refuses the delete while a cluster's `vcluster.com/storage-volumes` annotation names the volume.
+It doesn't check instances, so a volume mounted on an instance can still be deleted.
+:::
+
+**Delete a volume:**
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl delete storagevolumes.management.loft.sh [[GLOBAL:VOLUME]]'}
+/>
+
+**Remove a tenant's storage entirely.** Delete its volumes first, then its storage account.
+A storage account stays after its last volume is gone, until you delete it.
+Its `deletionPolicy` decides whether the delete removes the WEKA tenant and its users.
+
+The platform refuses a delete while storage sits below it, so delete in this order:
+
+1. Delete the volumes.
+2. Delete the storage accounts and the profiles the volumes used.
+3. Delete the connector or the tenant.
+
+Deleting a connector, profile, or tenant removes nothing on WEKA.
+
+### Clean up a deleted cluster's claims
+
+Deleting a cluster leaves each of its claims' directories in the volume, with its quota.
+They stay until you remove them or delete the volume.
+Each directory is `csi-volumes/pvc-<uid>-<hash>` in the volume's filesystem, where `pvc-<uid>` is the name of the claim's PersistentVolume.
+To tell the directories apart later, run `kubectl get pv` in the cluster before you delete it.
+
+To remove a directory, mount the whole volume on an instance outside a cluster, as in [step 6](#6-mount-a-volume-on-a-bare-metal-instance).
+Then delete the directory on that instance:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'sudo rm -rf [[GLOBAL:MOUNT_PATH]]/csi-volumes/[[VAR:CLAIM_DIRECTORY:pvc-<uid>-<hash>]]'}
+/>
+
+WEKA removes the directory's quota with the directory.
+
+## Volume status reasons
+
+A volume that isn't `Available` explains why in `status.reason`.
+Tenants see a neutral reason and message instead, so they're pointed to their platform admin.
+
+| Reason | Phase | What to do |
+| --- | --- | --- |
+| `WaitingForStorageAccount` | `Pending` | Wait for the tenant's storage account to become ready. If the account fails, a new volume fails with it and takes the account's reason, and its message starts with `storage account <name> failed:`. Fix the cause the account's `status.reason` names. A volume that already has its filesystem keeps its phase. |
+| `WaitingForQuota` | `Pending` | Wait for the WEKA tenant's quota to cover the new volume. A volume that grows stays `Available` while it waits, and its `Synced` condition shows this reason instead. |
+| `QuotaRefused` | `Failed` | WEKA refused the quota a new volume needs, often because it's larger than WEKA's free capacity. Read `status.message` for WEKA's answer. The platform retries, and retries at once after you change the volume. |
+| `ConnectorUnusable` | `Pending` | Grant the tenant use of the connector again. |
+| `KMSNotConfigured` | `Failed` | Connect an external key manager to WEKA, or create the volume without encryption. |
+| `ProvisioningFailed` | `Failed` | Read `status.message` for WEKA's answer, and fix the profile or the volume. |
+| `VendorUnreachable` | `Pending`, then `Failed` after 15 minutes | Check that WEKA's management API is reachable. Only a volume still being created fails. An `Available` volume stays `Available`, and mounted volumes keep working while the API is down. |
+| `StorageAccountUnreachable` | `Failed` | WEKA didn't answer for the tenant's storage account for 15 minutes while the volume was being created. Check that WEKA's management API is reachable. |
+| `VolumeNotReady` | `Pending`, then `Failed` after two minutes | WEKA accepted the filesystem but hasn't finished it. It turns `Available` once WEKA is done. |
+
+## Next steps
+
+- [WEKA with vCluster Platform](../../integrations/weka.mdx)
+- [Manage connectors and tenant grants](../../integrations/connectors-extensions/connectors/manage.mdx)
+- [Machine types and node types](../concepts/machine-types-and-nodetypes.mdx)

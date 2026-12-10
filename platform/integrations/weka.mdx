@@ -1,0 +1,136 @@
+---
+title: WEKA with vCluster Platform
+sidebar_label: WEKA
+sidebar_position: 0.7
+description: Map each tenant to its own WEKA tenant, with a quota and filesystems, and deliver the storage to the tenant's clusters and bare metal instances.
+---
+
+import WekaStorageMap from '@site/static/media/diagrams/weka-storage-integration.svg';
+
+:::warning Alpha
+WEKA storage is an alpha feature in vCluster Platform v5.1. Its resources, fields, and behavior can change before general availability.
+To join the early access program, contact vCluster Labs or your WEKA account team.
+:::
+
+Give every tenant its own WEKA tenant and storage, ready when its clusters and instances are.
+Mounted volumes keep working when the platform or WEKA's management API is down.
+vCluster Platform connects to a WEKA system you already run and delivers each tenant's filesystems to its clusters and bare metal instances.
+
+## What WEKA is
+
+[WEKA NeuralMesh](https://docs.weka.io/) is a software-defined storage system built for AI and other high-performance workloads.
+It serves data through its own POSIX client, and over NFS, SMB, and S3.
+
+WEKA keeps customers apart with [native tenants](https://docs.weka.io/operation-guide/weka-native-multi-tenancy-management).
+Each WEKA tenant has its own administrator, users, filesystems, and capacity quota, so one WEKA system can serve many customers.
+These docs say *WEKA tenant* for that unit, and *tenant* for the vCluster Platform tenant it belongs to.
+
+## Why it matters for an AI cloud
+
+Managed Kubernetes, Slurm, and inference services sell on short terms, so an AI cloud onboards and offboards tenants constantly.
+Every tenant needs its own filesystems, credentials, and quota.
+
+The integration makes storage part of the tenant's lifecycle:
+
+- **A WEKA tenant for each tenant.** Each tenant gets its own WEKA tenant, credentials, and quota, and sees only its own volumes in the platform.
+- **Storage that's ready at boot.** Clusters and bare metal instances get their volumes as they start, without manual work on WEKA.
+- **Data that outlives compute.** Deleting a cluster or releasing an instance leaves the tenant's volumes and data in place for its next run. Deleting a cluster also leaves its claims' directories in the volume. See [Clean up a deleted cluster's claims](../vmetal/storage/set-up-weka-storage.mdx#clean-up-a-deleted-clusters-claims).
+- **Quota that follows what you assign.** The platform sets each WEKA tenant's quota to the sum of the tenant's volume sizes, and never below 1 GiB.
+
+## How it works
+
+<figure>
+  <WekaStorageMap style={{width: '100%', height: 'auto'}} role="img" aria-label="vCluster Platform runs on the control plane cluster and holds the WEKA admin credential. Over the control path, it manages each tenant's WEKA tenant, users, quota, and filesystems through WEKA's management API. It delivers storage to the tenant's clusters and bare metal instances, which read and write directly to WEKA over the data path." />
+  <figcaption>The platform manages WEKA over the control path and delivers storage to the tenant. The tenant's clusters and instances reach WEKA directly over the data path.</figcaption>
+</figure>
+
+The platform holds the WEKA admin credential, and that credential never reaches a tenant's cluster or instance.
+The platform works only in the control path, so mounted volumes keep working if it or WEKA's management API is unavailable.
+
+Platform admins manage storage through four cluster-scoped resources in `management.loft.sh/v1`.
+
+| Resource | What it represents | What it maps to on WEKA |
+| --- | --- | --- |
+| `Connector` with a `storage` section | One WEKA system, with its management endpoints and admin credential. | The ClusterAdmin user the platform logs in as. |
+| `StorageProfile` | A class of storage on one connector, with WEKA's own settings. | The settings for new WEKA tenants and filesystems. |
+| `StorageAccount` | A tenant's footprint on one connector. The platform creates it with the tenant's first volume. | A WEKA tenant, with its quota and users. |
+| `StorageVolume` | One filesystem of a given size, assigned to one tenant. | A filesystem inside the tenant's WEKA tenant. |
+
+## How tenants consume storage
+
+### Clusters
+
+A cluster attaches volumes by naming them in its `vcluster.com/storage-volumes` annotation, as an ordered, comma-separated list.
+The first volume usually gives the cluster its default StorageClass.
+The platform installs the [WEKA operator](https://docs.weka.io/kubernetes/weka-operator-deployments) and its CSI driver in the cluster, and creates two StorageClasses for each volume.
+Each claim against the volume's main StorageClass becomes a directory in the volume's filesystem, with a quota of its own.
+The other StorageClass binds the whole filesystem as one claim.
+See [Attach the volume to a cluster](../vmetal/storage/set-up-weka-storage.mdx#5-attach-the-volume-to-a-cluster).
+
+### Bare metal instances
+
+An instance outside a cluster names its volumes, and where to mount them, in the `vcluster.com/storage-mounts` property.
+It mounts them at first boot, and the mounts return after a reboot.
+See [Mount a volume on a bare metal instance](../vmetal/storage/set-up-weka-storage.mdx#6-mount-a-volume-on-a-bare-metal-instance).
+
+## Tenant isolation and encryption
+
+These keep one tenant's storage away from another's:
+
+- **A separate WEKA tenant.** Each tenant's credentials work only inside its own WEKA tenant. WEKA refuses to mount a tenant's filesystem, or to act on it through its API, without that tenant's credentials. On the data path, that credential is the only boundary between tenants. See [Isolation limits in this release](#isolation-limits-in-this-release).
+- **Admin-only writes.** Only platform admins create, change, or delete storage. Tenants don't see storage profiles or accounts. Cluster agents and credentials that belong to no user or team can't read storage resources.
+- **No view of other tenants' volumes.** A tenant reads only its own volumes, with their size, phase, capacity, and encryption. A tenant's view of its volumes names no vendor, connector, or account, and another tenant's volume reads the same as one that doesn't exist.
+
+A volume can also ask for encryption at rest when it's created.
+WEKA then encrypts the filesystem with a key that an external key manager protects, such as HashiCorp Vault or a KMIP server.
+This release was tested with HashiCorp Vault.
+The platform holds no keys and never talks to the key manager.
+A later change to a volume's encryption isn't applied, and the volume reports it.
+If WEKA's encryption state differs from what the volume asked for, such as on an adopted filesystem, the volume's `EncryptionMatched` condition says so and the volume keeps working.
+
+### Isolation limits in this release
+
+- **Shared within a tenant.** Every project, cluster, and instance in a tenant shares its WEKA credentials. Any of them can reach every volume the tenant holds on that WEKA system, whether it's attached or not.
+- **No storage network isolation.** The platform creates WEKA tenants with network-based mount enforcement off, so a tenant's WEKA credential is the only boundary on the data path. Keep the storage network trusted, or segment it outside the platform. On instances, the WEKA agent installs from the WEKA backend over plain HTTP, as WEKA's own procedure does.
+- **Broad cluster credentials.** The WEKA credential in a tenant's cluster can create and delete filesystems inside that tenant's own WEKA tenant. Give cluster admin access only to users you'd trust with all of the tenant's WEKA data.
+- **Mount credential in user data.** The password an instance mounts with travels in its user data. Limit who can read instance user data on the node provider, and treat it as a secret.
+- **No credential rotation.** Credentials stay the same after a detach, or after a tenant loses its grant, so a copy keeps working inside that tenant's own WEKA tenant. To cut off a tenant completely, delete its volumes and then its storage account with `deletionPolicy: Delete`, which removes its WEKA users. That deletes the tenant's data.
+- **Shared key manager by default.** Unless WEKA gives a tenant its own key manager, every tenant's encrypted volumes use the one configured for the WEKA system. The platform doesn't set up per-tenant key managers, so tenants are kept apart by their credentials, not by their keys.
+
+## Requirements
+
+**WEKA**
+
+- A WEKA system that the platform reaches on its management API, with a user that has the ClusterAdmin role. The alpha is tested with WEKA 5.1.34.
+- For encryption at rest, an external key manager connected to WEKA. See [Manage KMS](https://docs.weka.io/security/kms-management) in the WEKA docs.
+
+**Tenant nodes and instances**
+
+- Network access to WEKA's data network, and to the endpoints the WEKA client uses to install and log in.
+- A kernel that WEKA publishes client drivers for, hugepages for the WEKA client, and Secure Boot turned off.
+- A data NIC for the WEKA client. Without one, the client runs over UDP.
+- On cluster nodes, the `weka.io/supports-clients=true` label, or the node selector you set on the connector.
+
+**Platform**
+
+- Clusters that attach storage run on [private nodes](/docs/vcluster/deploy/worker-nodes/private-nodes) or have a [standalone control plane](/docs/vcluster/deploy/control-plane/binary), so each tenant's WEKA client runs on that tenant's own nodes.
+- The platform delivers the driver to clusters through a [Stack](../tenants/templates/what-are-stacks.mdx). That needs the `apps` license feature and an owner on the cluster or its project.
+- The WEKA client image on `quay.io` needs credentials from WEKA. The platform puts no pull secret into the cluster, so configure containerd on each node that runs the WEKA client to pull `quay.io` through a registry mirror or pull-through cache that holds those credentials. Only this image needs it.
+
+## Current scope
+
+The alpha covers creating, attaching, resizing, and deleting WEKA storage for tenants.
+These limits apply in this release:
+
+- **One WEKA system per consumer.** A cluster or an instance uses volumes from one WEKA system.
+- **Cluster attach is API only.** The UI manages connectors, profiles, volumes, and instance mounts.
+- **Instances mount once.** Adding or removing a volume needs a new instance. The platform doesn't report whether a mount succeeded.
+- **No object access or data services.** S3 access, snapshots, clones, and replication aren't available through the platform.
+- **Manual WEKA upgrades.** The client image set on the connector must match the WEKA version.
+
+## Next steps
+
+- [Set up WEKA storage for tenants](../vmetal/storage/set-up-weka-storage.mdx)
+- [Manage connectors and tenant grants](./connectors-extensions/connectors/manage.mdx)
+- [Independently provisioned instances](../vmetal/deploy/independently-provisioned-machines.mdx)
+- [WEKA documentation](https://docs.weka.io/)
