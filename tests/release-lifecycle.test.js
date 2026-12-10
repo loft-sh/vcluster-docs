@@ -16,6 +16,7 @@ const {
   parseSupportedVersions,
   toIsoDate,
   compareVersions,
+  previousMinor,
   filterPlatformRange,
   datesMatch,
 } = require('../src/components/ReleaseLifecycleTable/joinLifecycle');
@@ -56,12 +57,14 @@ test('parseSupportedVersions marks rows below the divider as unsupported', () =>
 test('joinLifecycle joins supported Platform rows to their default vCluster', () => {
   assert.deepEqual(joinLifecycle(platformFixture, vclusterFixture), [
     {
-      platform: '5.0', vcluster: '0.38', kubernetes: '1.36', ltsPair: false,
+      platform: '5.0', vcluster: '0.38', kubernetes: '1.36',
+      kubernetesSupported: ['1.36', '1.35'], ltsPair: false,
       platformEos: '2027-05-18', platformEol: '2027-08-18',
       vclusterEos: '2027-02-18', vclusterEol: '2027-05-18',
     },
     {
-      platform: '4.12', vcluster: '0.37', kubernetes: '1.36', ltsPair: true,
+      platform: '4.12', vcluster: '0.37', kubernetes: '1.36',
+      kubernetesSupported: ['1.36', '1.35'], ltsPair: true,
       platformEos: '2027-10-15', platformEol: '2028-04-15',
       vclusterEos: '2027-10-15', vclusterEol: '2028-04-15',
     },
@@ -83,7 +86,17 @@ test('live partials join without errors', () => {
     read('docs/_partials/vcluster_supported_versions.mdx'),
   );
   assert.ok(rows.length > 0);
-  for (const r of rows) assert.match(r.kubernetes, /^\d+\.\d+$/);
+  for (const r of rows) {
+    assert.match(r.kubernetes, /^\d+\.\d+$/);
+    assert.equal(r.kubernetesSupported.length, 2);
+    assert.equal(r.kubernetesSupported[0], r.kubernetes);
+  }
+});
+
+test('previousMinor steps back one Kubernetes minor release', () => {
+  assert.equal(previousMinor('1.36'), '1.35');
+  assert.equal(previousMinor('1.10'), '1.9');
+  assert.throws(() => previousMinor('2.0'), /2\.0/);
 });
 
 test('compareVersions orders minor versions numerically', () => {

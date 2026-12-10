@@ -9,7 +9,9 @@
  *     (Release, Release Date, EOS, EOL, Default Kubernetes Version)
  *
  * Platform rows above the "no longer supported" divider are included, joined
- * to the vCluster row for their default vCluster version. A missing join
+ * to the vCluster row for their default vCluster version. Each row lists the
+ * two supported Kubernetes minor releases: the vCluster release's default
+ * and the minor release before it (n, n-1). A missing join
  * throws, so a broken partial fails the build instead of rendering a gap.
  *
  * CommonJS so the component and `node --test` can both load it.
@@ -56,6 +58,13 @@ function parseSupportedVersions(content) {
   return rows;
 }
 
+// The minor release before a "major.minor" Kubernetes version ("1.36" -> "1.35").
+function previousMinor(version) {
+  const [major, minor] = version.split('.').map(Number);
+  if (minor === 0) throw new Error(`No previous minor release for Kubernetes ${version}`);
+  return `${major}.${minor - 1}`;
+}
+
 function joinLifecycle(platformContent, vclusterContent) {
   const vclusterRows = new Map(
     parseSupportedVersions(vclusterContent).map((row) => [row.version, row]),
@@ -80,6 +89,7 @@ function joinLifecycle(platformContent, vclusterContent) {
         platform: platform.version,
         vcluster: vcluster.version,
         kubernetes: k8s[1],
+        kubernetesSupported: [k8s[1], previousMinor(k8s[1])],
         ltsPair: platform.lts && vcluster.lts,
         platformEos: toIsoDate(platform.eos),
         platformEol: toIsoDate(platform.eol),
@@ -117,6 +127,7 @@ module.exports = {
   joinLifecycle,
   toIsoDate,
   compareVersions,
+  previousMinor,
   filterPlatformRange,
   datesMatch,
 };

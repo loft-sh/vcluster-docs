@@ -17,6 +17,13 @@ function ReleaseName({ row }) {
   );
 }
 
+// The default comes first and is labeled, so the column also answers which
+// version a new cluster gets without a separate column.
+function KubernetesPair({ row }) {
+  const [defaultVersion, ...others] = row.kubernetesSupported;
+  return <>{[`${defaultVersion} (default)`, ...others].join(', ')}</>;
+}
+
 // Wide containers get the table; narrow ones get one card per Platform
 // release. CSS shows exactly one of the two, and display: none also hides the
 // other from screen readers.
@@ -36,7 +43,7 @@ export default function ReleaseLifecycleTable({ since, before }) {
           <tr>
             <th>Platform</th>
             <th>Default vCluster</th>
-            <th>Default Kubernetes</th>
+            <th>Supported Kubernetes</th>
             {shared ? (
               <>
                 <th>EOS</th>
@@ -57,7 +64,7 @@ export default function ReleaseLifecycleTable({ since, before }) {
             <tr key={row.platform}>
               <td><ReleaseName row={row} /></td>
               <td>v{row.vcluster}</td>
-              <td>{row.kubernetes}</td>
+              <td><KubernetesPair row={row} /></td>
               <td>{row.platformEos}</td>
               <td>{row.platformEol}</td>
               {!shared && (
@@ -78,8 +85,8 @@ export default function ReleaseLifecycleTable({ since, before }) {
             <dl className={styles.defaults}>
               <dt>Default vCluster</dt>
               <dd>v{row.vcluster}</dd>
-              <dt>Default Kubernetes</dt>
-              <dd>{row.kubernetes}</dd>
+              <dt>Supported Kubernetes</dt>
+              <dd><KubernetesPair row={row} /></dd>
               {shared && (
                 <>
                   <dt>EOS</dt>
