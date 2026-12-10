@@ -95,9 +95,11 @@ kubectl apply -f weka-connector.yaml
 ```
 
 The `client` section can also set a node selector, which replaces the default `weka.io/supports-clients=true` label.
-A change to the `client` section recreates the WEKA client on every cluster that attaches storage from this connector.
-Recreating the client restarts it on each node, so pods that use WEKA volumes on those nodes can lose access while it restarts.
-Make the change in a maintenance window.
+A change to the `client` section creates a new WEKA client on every cluster that attaches storage from this connector.
+Running pods keep their mounts while the client changes.
+On each node, the new client takes over once the workloads that use the volume stop.
+Check that your nodes can host the new client settings first, such as enough hugepages for its cores.
+A setting a node can't host leaves it without a client, and new mounts fail until you revert the change.
 
 You can't change the provider after you create the connector.
 You can't change the tenant prefix while any storage account uses the connector.
@@ -168,7 +170,7 @@ kubectl apply -f weka-profile.yaml
 
 Keep these rules in mind when you write a profile:
 
-- **Leave out names, sizes, and credentials.** The platform fills them in.
+- **Leave out names, sizes, quotas, and credentials.** The platform fills them in. A value you write for `total_quota`, `ssd_quota`, or `total_capacity` goes to WEKA as written, so it doesn't follow the tenant's volumes.
 - **WEKA tenant settings come from the first volume.** The platform creates a tenant's storage account and WEKA tenant with its first volume on the connector. It copies that volume's profile settings into the account, so a later profile change doesn't reach existing accounts. After creation, WEKA updates only the quota settings, `total_quota` and `ssd_quota`. A change to any other setting in the account isn't applied, and the account's `Synced` condition names the setting.
 - **Volumes keep their settings.** A change to a profile applies to volumes you create after it.
 - **Client-mode options belong on the node type.** The platform refuses a profile that sets WEKA mount options that describe the instance, such as `net` and `num_cores`. See [Mount a volume on a bare metal instance](#6-mount-a-volume-on-a-bare-metal-instance).
@@ -258,7 +260,13 @@ A project user with access to the cluster can do this step.
 
 Name the volume in the cluster's `vcluster.com/storage-volumes` annotation.
 Attaching is API only in this release.
-Attach a volume once it's `Available`, and keep all of a cluster's volumes on one WEKA system.
+The API refuses the annotation up front, so the attach never starts, when a volume it adds:
+
+- Isn't `Available`, such as one that's still `Pending`.
+- Is on a different WEKA system than the cluster's other volumes.
+- Is on a connector the tenant may no longer use.
+
+It also refuses the annotation on an externally managed cluster.
 
 <InterpolatedCodeBlock
   language="bash"
@@ -288,6 +296,7 @@ While the client starts, it prints `False` with the reason `ClientProgressing`, 
 Each attached volume lists the cluster in its `status.usedBy`, with the StorageClass the cluster uses and whether it's the default.
 
 When it prints `False`, the condition's reason says why.
+These reasons cover problems that come up after the API accepts the annotation.
 Common reasons include:
 
 | Reason | What to do |
@@ -296,9 +305,8 @@ Common reasons include:
 | `UnsupportedCluster` | Storage needs a cluster on private nodes or with a standalone control plane. |
 | `FeatureNotAllowed` | The license needs the `apps` feature. |
 | `OwnerRequired` | Set an owner on the cluster or its project. |
-| `StorageNotProvisioned` | Wait for the volume to be `Available`. |
-| `StorageNotAvailable` | The volume isn't `Available`. Check its [status reason](#volume-status-reasons). An attached volume stays attached meanwhile. |
-| `ConnectorUnusable` | The tenant may no longer use the volume's connector. Grant it again. An attached volume stays attached, but a new one isn't. |
+| `StorageNotAvailable` | A volume that was already attached stopped being `Available`. Check its [status reason](#volume-status-reasons). The cluster keeps the volume meanwhile. |
+| `ConnectorUnusable` | The tenant may no longer use an attached volume's connector. The cluster keeps the volume. Grant the tenant use of the connector again. |
 | `ClientNoNodes` | Label the nodes that run the WEKA client `weka.io/supports-clients=true`, or match the connector's node selector. |
 | `ClientNoDriver` | The WEKA client is still fetching or building its kernel driver on a node. This normally clears within a few minutes. If it persists, WEKA has no driver for that node's kernel. Use a supported kernel, or set `client.driversBuildId` on the connector. |
 | `DeployConflict` | The cluster's template already deploys the WEKA operator. Remove it from the template. |
@@ -433,6 +441,23 @@ The platform refuses a delete while storage sits below it, so delete in this ord
 
 Deleting a connector, profile, or tenant removes nothing on WEKA.
 
+### Clean up a deleted cluster's claims
+
+Deleting a cluster leaves each of its claims' directories in the volume, with its quota.
+They stay until you remove them or delete the volume.
+Each directory is `csi-volumes/pvc-<uid>-<hash>` in the volume's filesystem, where `pvc-<uid>` is the name of the claim's PersistentVolume.
+To tell the directories apart later, run `kubectl get pv` in the cluster before you delete it.
+
+To remove a directory, mount the whole volume on an instance outside a cluster, as in [step 6](#6-mount-a-volume-on-a-bare-metal-instance).
+Then delete the directory on that instance:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'sudo rm -rf [[GLOBAL:MOUNT_PATH]]/csi-volumes/[[VAR:CLAIM_DIRECTORY:pvc-<uid>-<hash>]]'}
+/>
+
+WEKA removes the directory's quota with the directory.
+
 ## Volume status reasons
 
 A volume that isn't `Available` explains why in `status.reason`.
@@ -440,7 +465,7 @@ Tenants see a neutral reason and message instead, so they're pointed to their pl
 
 | Reason | Phase | What to do |
 | --- | --- | --- |
-| `WaitingForStorageAccount` | `Pending` | Wait for the tenant's storage account to become ready. Check the account's own status if it doesn't. |
+| `WaitingForStorageAccount` | `Pending` | Wait for the tenant's storage account to become ready. If the account fails, a new volume fails with it and takes the account's reason, and its message starts with `storage account <name> failed:`. Fix the cause the account's `status.reason` names. A volume that already has its filesystem keeps its phase. |
 | `WaitingForQuota` | `Pending` | Wait for the WEKA tenant's quota to cover the new volume. A volume that grows stays `Available` while it waits, and its `Synced` condition shows this reason instead. |
 | `QuotaRefused` | `Failed` | WEKA refused the quota a new volume needs, often because it's larger than WEKA's free capacity. Read `status.message` for WEKA's answer. The platform retries, and retries at once after you change the volume. |
 | `ConnectorUnusable` | `Pending` | Grant the tenant use of the connector again. |
