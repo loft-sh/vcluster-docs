@@ -78,6 +78,25 @@ Keeps `next` current with `main`. Runs on every push to `main`, or manually. It 
 
 Tests: `bats hack/sync-branches.bats` (run in `test-release-scripts.yml`).
 
+## Community label sweep (`community-label-sweep.yaml`)
+
+Outside contributors' PRs get the `community` label. `linear-pr-comments.yaml`
+adds it when the `pull_request` relay for an `opened` event completes, but a
+first-time contributor's fork run waits for a maintainer's approval, and GitHub
+starts no `workflow_run` consumer until then. This workflow closes that gap.
+Every 10 minutes it lists open fork PRs opened in the last 24 hours and runs the
+same checks as the opened-event path: outside author association, not a bot, no
+write access to the repository, and the label never added or removed before. So
+a maintainer's removal sticks, and older PRs are never backfilled.
+
+It runs from the default branch with `pull-requests: write` and reads PR
+metadata through the API only. It never checks out or runs PR code and passes
+no PR value to a shell. `pull_request_target` is not an option here: GitHub
+blocks it by default in public repositories from 2 December 2026, and
+`tests/test_pr_event_workflows.py` forbids it.
+
+Tests: `tests/test_community_label.py` and `tests/test_community_label_sweep.py`.
+
 ## Validate glossary terms
 
 The `validate-glossary.yml` workflow checks that all terms referenced in `<GlossaryTerm>` components throughout the documentation exist in the glossary data file.

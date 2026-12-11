@@ -129,5 +129,25 @@ class PullRequestEventContract(unittest.TestCase):
         self.assertNotIn('run_attempt', linear['if'])
 
 
+    def test_community_label_sweep_reads_metadata_only(self):
+        name = 'community-label-sweep.yaml'
+        workflow = load(name)
+        self.assertEqual(set(workflow['on']), {'schedule', 'workflow_dispatch'})
+        self.assertEqual(workflow['permissions'], {})
+        job = workflow['jobs']['label']
+        self.assertEqual(job['permissions'], {'contents': 'read', 'pull-requests': 'write'})
+        self.assertEqual(job['concurrency']['cancel-in-progress'], 'false')
+        checkouts = [step for step in job['steps'] if 'uses' in step]
+        self.assertEqual(len(checkouts), 1)
+        checkout = checkouts[0]
+        self.assertRegex(checkout['uses'], r'^actions/checkout@[0-9a-f]{40}$')
+        self.assertEqual(checkout['with']['ref'], '${{ github.sha }}')
+        self.assertEqual(checkout['with']['persist-credentials'], 'false')
+        self.assertEqual(checkout['with']['sparse-checkout'].strip(), '.github/actions/resolve-docs-pr-event')
+        runs = [step['run'] for step in job['steps'] if 'run' in step]
+        self.assertEqual(runs, ['python3 .github/actions/resolve-docs-pr-event/src/community_label_sweep.py'])
+        self.assertNotIn('github.event', (ROOT / name).read_text())
+
+
 if __name__ == '__main__':
     unittest.main()
