@@ -93,3 +93,39 @@ def test_other_api_errors_fail():
         raise urllib.error.HTTPError(args[0], 403, "forbidden", {}, None)
     with pytest.raises(urllib.error.HTTPError):
         module.process(event(), "token", call=call)
+
+
+def test_returns_true_only_when_labeled():
+    call, calls = fake_api()
+    assert module.process(event(), "token", call=call) is True
+    assert module.process(event("MEMBER"), "token", call=call) is False
+
+
+@pytest.mark.parametrize("kind", ["labeled", "unlabeled"])
+def test_label_history_skips(kind):
+    # A maintainer's removal sticks even when the sweep labeled the PR before
+    # the relay run was approved.
+    calls = []
+    def call(url, token, data=None):
+        calls.append(url)
+        if url.endswith("/permission"):
+            return {"permission": "read"}
+        if "/events?" in url:
+            return [{"event": kind, "label": {"name": "community"}}]
+        pytest.fail("unexpected API call " + url)
+    assert module.process(event(), "token", call=call) is False
+    assert calls[-1] == "https://api.github.com/repos/loft-sh/vcluster-docs/issues/3211/events?per_page=100&page=1"
+
+
+def test_label_history_reads_further_pages_and_caps():
+    pages = []
+    def call(url, token, data=None):
+        if url.endswith("/permission"):
+            return {"permission": "read"}
+        if "/events?" in url:
+            pages.append(url)
+            return [{"event": "commented"}] * module.EVENT_PAGE_SIZE
+        pytest.fail("unexpected API call " + url)
+    with pytest.raises(RuntimeError):
+        module.process(event(), "token", call=call)
+    assert len(pages) == module.EVENT_PAGES
