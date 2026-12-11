@@ -57,7 +57,7 @@ class LinearCommentDedupe(unittest.TestCase):
             linear_comments.process(event, 'gh-token', 'linear-token', 'https://api.example',
                                     get, linear, create)
         self.assertEqual(len(created), 1)
-        self.assertTrue(created[0].startswith('[DOC-2: Issue DOC-2]'))
+        self.assertEqual(created, ['Linear issue: [DOC-2](https://linear.app/loft/issue/DOC-2)'])
         self.assertEqual(len(pages_written), 4)
         self.assertEqual(len(linear_requests), 3)
 
@@ -101,7 +101,50 @@ class LinearCommentDedupe(unittest.TestCase):
         linear_comments.process(event, 'gh-token', 'linear-token', 'https://api.example',
                                 lambda _url, _token: ([], ''), linear,
                                 lambda _repo, _number, body: created.append(body))
-        self.assertEqual(created, ['[DOC-2: Issue two](https://linear.app/loft/issue/DOC-2)'])
+        self.assertEqual(created, ['Linear issue: [DOC-2](https://linear.app/loft/issue/DOC-2)'])
+
+    def test_comment_carries_identifier_and_link_without_title(self):
+        event = {'repository': {'full_name': 'org/docs'}, 'pull_request': {
+            'number': 8, 'body': 'DOC-3', 'head': {'ref': 'feature'}}}
+        created = []
+        queries = []
+
+        def linear(token, query, variables=None):
+            queries.append(query)
+            if variables is None:
+                return {'teams': {'nodes': [{'key': 'DOC'}]}}
+            return {'issue': {'title': 'Sensitive title words',
+                              'url': 'https://linear.app/loft/issue/DOC-3/sensitive-title-words'}}
+
+        linear_comments.process(event, 'gh-token', 'linear-token', 'https://api.example',
+                                lambda _url, _token: ([], ''), linear,
+                                lambda _repo, _number, body: created.append(body))
+        self.assertEqual(created, ['Linear issue: [DOC-3](https://linear.app/loft/issue/DOC-3)'])
+        self.assertNotIn('title', queries[-1])
+        self.assertNotIn('sensitive', created[0].lower())
+        # The new comment is still recognized, so a rerun does not post it again.
+        self.assertEqual(linear_comments.linked_issue_ids([{'body': created[0]}]), {'DOC-3'})
+
+    def test_unexpected_issue_url_posts_nothing(self):
+        event = {'repository': {'full_name': 'org/docs'}, 'pull_request': {
+            'number': 8, 'body': 'DOC-4', 'head': {'ref': 'feature'}}}
+        created = []
+        for url in (None, '', 'https://example.com/issue/DOC-4', 'https://linear.app/loft/project/x'):
+            def linear(token, query, variables=None, url=url):
+                if variables is None:
+                    return {'teams': {'nodes': [{'key': 'DOC'}]}}
+                return {'issue': {'url': url}}
+
+            linear_comments.process(event, 'gh-token', 'linear-token', 'https://api.example',
+                                    lambda _url, _token: ([], ''), linear,
+                                    lambda _repo, _number, body: created.append(body))
+        self.assertEqual(created, [])
+
+    def test_issue_link_strips_only_the_slug(self):
+        self.assertEqual(linear_comments.issue_link('https://linear.app/loft/issue/DOC-5'),
+                         'https://linear.app/loft/issue/DOC-5')
+        self.assertEqual(linear_comments.issue_link('https://linear.app/loft/issue/DOC-5/some-title'),
+                         'https://linear.app/loft/issue/DOC-5')
 
 
 if __name__ == '__main__':
