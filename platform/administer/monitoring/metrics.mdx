@@ -6,6 +6,7 @@ description: Prometheus-conformant metrics exposed by vCluster Platform, includi
 ---
 
 import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
+import VersionBadge from '@site/src/components/VersionBadge';
 
 :::note Platform process logging
 To configure log level or output format for the platform pod, see [Platform Process Logging](../logging/platform-logging.mdx).
@@ -97,3 +98,108 @@ vCluster Platform collects metrics from its internal components and merges them 
 - **Integrated Kubernetes API server metrics**: all internal Kubernetes API server metrics are exposed. An incomplete list can be found in the [Kubernetes repository](https://github.com/kubernetes/apiserver/blob/master/pkg/endpoints/metrics/metrics.go).
 - **Integrated controller manager metrics**: all vCluster Platform management cluster controller metrics are exposed.
 - **Go runtime metrics**: some general metrics about the Go runtime and resource usage are exposed.
+- **License metrics**: the resource usage the license counts and the limits it sets. See [License usage and limits](#license-usage-and-limits).
+
+## License usage and limits
+
+<VersionBadge platformVersion="v5.1.0"/>
+
+vCluster Platform exports the usage of each resource its license counts, and the limits and commitments the license sets. Use these metrics to track usage against your license in your own monitoring, and to alert before usage reaches a limit or a commitment.
+
+| Metric | Type | Labels | Value |
+|---|---|---|---|
+| `vcluster_platform_license_resource_usage` | gauge | `resource`, `type` | Measured usage of a resource. `type` is `total` or `active`. |
+| `vcluster_platform_license_resource_limit` | gauge | `resource`, `type` | Limit or commitment that the license sets for a resource. `type` is `active`, `total`, `created`, or `committed`. |
+| `vcluster_platform_license_usage_last_update_timestamp_seconds` | gauge | none | Unix time at which the platform finished computing the exported usage. |
+
+The `resource` label uses the resource names of the license. For example:
+
+```text
+vcluster_platform_license_resource_usage{resource="cpu",type="total"} 48
+vcluster_platform_license_resource_limit{resource="cpu",type="committed"} 64
+```
+
+A limit with `type="committed"` is a commitment: a billing quantity of your subscription. Usage can be more than the commitment, and the platform doesn't stop the usage when it gets there.
+
+The exported limits are the limits of the license modules. For a resource that no module sets, the limit comes from the active plan that sets it. Add-ons and plans that aren't active aren't read.
+
+### What each resource counts
+
+| `resource` | Unit and what is counted |
+|---|---|
+| `cpu` | CPU cores of node capacity, summed over the distinct nodes that the clusters deployed by the platform run on. Clusters that are pending, sleeping, being deleted, or unreachable don't contribute. This is capacity, not utilization or requests. |
+| `gpu` | Physical GPUs of all vendors, from the usage data that the platform stores in its database. Reported only with an offline license and the platform database turned on. |
+| `nvidia.com/gpu` | NVIDIA GPU capacity of the same nodes as `cpu`. It doesn't count other vendors, so use `gpu` for a total. |
+| `virtual-cluster-instance` | Clusters deployed by the platform that aren't being deleted. `active` leaves out sleeping clusters. |
+| `virtual-cluster-instance-ha` | The same, counting only clusters with more than one control plane replica. |
+| `space-instance` | Spaces that aren't being deleted. `active` leaves out sleeping spaces. |
+| `user` | Users that aren't being deleted. `active` leaves out disabled users. |
+| `connected-cluster` | Connected clusters that aren't being deleted. `active` leaves out clusters marked unusable. |
+| `tenant` | Tenants that aren't being deleted. |
+| `instance` | This platform installation, always `1`. |
+
+Usage is counted per platform installation. If one subscription covers several installations, add up their usage in Prometheus before you compare it with the commitment.
+
+### How current the values are
+
+| License | Usage is computed | Usage age |
+|---|---|---|
+| Offline | About every minute | About 1 to 2 minutes, except `gpu` |
+| Online | When the platform sends its usage report to the license server, every 15 minutes. The metrics change only after the license server accepts the report. | About 15 minutes |
+
+The `gpu` usage comes from the usage data that the platform stores, by default every 15 minutes. It can be older than the timestamp shows, because the timestamp doesn't cover it.
+
+With an offline license, the platform reads the limits when it starts. With an online license, the platform fetches the license every 6 hours. A refresh on the license page can load a new license on a platform pod that doesn't export license metrics, so the license page can show newer limits than the metrics for up to 6 hours.
+
+With an online license, the usage metrics can be newer than the license page, which shows the usage that the license server last returned.
+
+Use `vcluster_platform_license_usage_last_update_timestamp_seconds` to tell usage that is flat from usage that stopped updating. When the platform can't compute usage or can't send the report, it keeps exporting the last usage and its timestamp.
+
+### Interpret missing and zero values
+
+- A series with the value `0` means the platform counted none.
+- A usage series is missing when the platform couldn't count the resource on its last attempt, or doesn't count it at all, such as `gpu` with an online license.
+- A limit series is missing when the license sets no limit of that type for the resource, when the value in the license is negative, or when several active plans set the resource and no module sets it.
+
+Don't treat a missing series as zero usage or as no limit.
+
+### Scrape every platform pod
+
+Only the platform pod that holds the leader lease exports license metrics, so each value is exported once even when the platform runs several replicas. Scrape all platform pods, with the token that [Collect metrics from all platform pods](#collect-metrics-from-all-platform-pods) describes. The `ServiceMonitor` that the chart creates scrapes all pods.
+
+The series move to another pod when leadership moves. There is a gap while no pod holds the lease, and right after the platform starts. With an online license, the new leader exports usage only after its first usage report, about a minute after it becomes the leader.
+
+A multi-region platform has one leader for all regions. If each region has its own Prometheus, the series are only in the Prometheus of the region that holds the lease, and they move to the other region when leadership moves.
+
+### Example alerts
+
+The first rule fires when CPU usage reaches 80% of the CPU commitment. `max without (pod, instance)` keeps the series continuous when leadership moves to another pod, and `> 0` skips a commitment of zero.
+
+The second rule fires when the usage timestamp of an installation is more than one hour old, or when no installation exports it. `max without (pod, instance)` evaluates each installation by itself, so a current installation doesn't hide one that stopped updating. `absent` finds a missing installation only when the Prometheus scrapes one installation. If it scrapes several, add a matcher for one installation, such as its `namespace` or `cluster` label, and add one rule for each installation.
+
+```yaml
+groups:
+  - name: vcluster-platform-license
+    rules:
+      - alert: VClusterPlatformCPUCommitmentNearlyUsed
+        expr: |
+          max without (pod, instance) (
+            vcluster_platform_license_resource_usage{resource="cpu",type="total"}
+            / ignoring (type)
+            (vcluster_platform_license_resource_limit{resource="cpu",type="committed"} > 0)
+          ) > 0.8
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: CPU usage is above 80% of the license commitment.
+      - alert: VClusterPlatformLicenseUsageStale
+        expr: |
+          time() - max without (pod, instance) (vcluster_platform_license_usage_last_update_timestamp_seconds) > 3600
+            or absent(vcluster_platform_license_usage_last_update_timestamp_seconds)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: vCluster Platform hasn't updated its license usage metrics for over an hour.
+```
