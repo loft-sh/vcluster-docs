@@ -1,0 +1,126 @@
+---
+title: Detach and delete tenant storage
+sidebar_label: Detach and delete storage
+sidebar_position: 3
+description: Detach WEKA or VAST volumes from a cluster, delete volumes, and remove a tenant's storage from vCluster Platform and the storage system when it offboards.
+---
+
+import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
+import PageVariables from '@site/src/components/PageVariables';
+
+:::warning Alpha
+WEKA and VAST storage are alpha features in vCluster Platform v5.1. Their resources, fields, and behavior can change before general availability.
+:::
+
+Detach a volume when a cluster no longer needs it, and delete volumes and storage accounts when a tenant offboards.
+These steps are the same for WEKA and VAST, except where a step names one.
+For how storage is set up, see [Set up WEKA storage](./set-up-weka-storage.mdx) or [Set up VAST storage](./set-up-vast-storage.mdx).
+
+## Before you begin
+
+- Deleting a volume deletes its data on the storage system. Detaching doesn't.
+- Run the `kubectl` commands on this page as a platform admin, against the platform's management API, unless a section says otherwise. To get a kubeconfig for it, run `vcluster platform connect management --print`.
+
+Set these values to match your environment:
+
+<PageVariables
+  PROJECT="acme-training"
+  VOLUME="acme-datasets"
+  CLUSTER="training"
+  MOUNT_PATH="/mnt/datasets"
+/>
+
+## Detach a volume from a cluster
+
+:::note
+A project user with access to the cluster can do this step.
+:::
+
+Delete the claims on the volume inside the cluster first.
+The platform refuses the detach while a claim is bound to the volume, or while a deleted claim's directory is still being removed.
+It also refuses the detach while it can't reach the cluster to check for claims, so wake a sleeping cluster first.
+Deleting a claim on the volume's own StorageClass deletes its directory and the data in it.
+
+Then remove the volume's name from the cluster's `vcluster.com/storage-volumes` annotation.
+To detach the last volume, remove the annotation:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl annotate virtualclusterinstances.management.loft.sh [[GLOBAL:CLUSTER]] -n p-[[GLOBAL:PROJECT]] vcluster.com/storage-volumes-'}
+/>
+
+A detach removes the volume's StorageClasses from the cluster.
+The volume and its data remain.
+Detaching the cluster's last volume also removes the storage driver and the credentials:
+
+- **WEKA:** the WEKA operator and the WEKA client.
+- **VAST:** vast-csi.
+
+## Delete a volume
+
+:::danger Deleting a volume deletes its data
+Deleting a `StorageVolume` deletes its filesystem on WEKA, or its view, view policy, quota, and directory on VAST, with every file in it.
+The platform refuses the delete while a cluster's `vcluster.com/storage-volumes` annotation names the volume.
+It doesn't check instances, so a volume mounted on an instance can still be deleted.
+:::
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl delete storagevolumes.management.loft.sh [[GLOBAL:VOLUME]]'}
+/>
+
+On VAST, the directory goes through the cluster's trash folder.
+With trash folder access turned off, the platform refuses the delete before it removes anything, and the volume reports `TrashFolderDisabled`.
+
+## Remove a tenant's storage
+
+A storage account stays after its tenant's last volume is gone, until you delete it.
+Its `deletionPolicy` decides what the delete removes on the storage system:
+
+- **`Delete` on WEKA** removes the WEKA tenant and its users.
+- **`Delete` on VAST** removes the VAST tenant's view policies, managers, role, and VIP pool, then the VAST tenant and the encryption group the platform made for it. VAST deletes a tenant only once no view is left in it, so the delete waits until then.
+- **`Retain`** keeps everything on the storage system.
+
+The platform refuses a delete while storage sits below it, so delete in this order:
+
+1. Delete the volumes.
+2. Delete the storage accounts and the profiles the volumes used.
+3. Delete the connector or the tenant.
+
+Deleting a connector, profile, or tenant removes nothing on the storage system.
+
+## Clean up a deleted cluster's claims
+
+This section applies to WEKA.
+
+Deleting a cluster leaves each of its claims' directories in the volume, with its quota.
+They stay until you remove them or delete the volume.
+Each directory is `csi-volumes/pvc-<uid>-<hash>` in the volume's filesystem, where `pvc-<uid>` is the name of the claim's PersistentVolume.
+To tell the directories apart later, run `kubectl get pv` in the cluster before you delete it.
+
+To remove a directory, mount the whole volume on an instance outside a cluster, as in [Mount a volume on a bare metal instance](./set-up-weka-storage.mdx#6-mount-a-volume-on-a-bare-metal-instance).
+Then delete the directory on that instance:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'sudo rm -rf [[GLOBAL:MOUNT_PATH]]/csi-volumes/[[VAR:CLAIM_DIRECTORY:pvc-<uid>-<hash>]]'}
+/>
+
+WEKA removes the directory's quota with the directory.
+
+## Verify
+
+List the tenant's remaining volumes and storage accounts:
+
+```bash
+kubectl get storagevolumes.management.loft.sh,storageaccounts.management.loft.sh
+```
+
+A deleted volume or account stays listed until the storage system finishes removing it.
+Its `status.reason` says what it's waiting for.
+
+## Related resources
+
+- [Troubleshoot tenant storage](./troubleshoot-storage.mdx)
+- [WEKA with vCluster Platform](../../integrations/storage/weka.mdx)
+- [VAST with vCluster Platform](../../integrations/storage/vast.mdx)
