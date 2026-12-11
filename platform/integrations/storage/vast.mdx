@@ -1,0 +1,147 @@
+---
+title: VAST with vCluster Platform
+sidebar_label: VAST
+sidebar_position: 2
+description: Map each tenant to its own VAST tenant, with a quota and views, and deliver the storage over NFS to the tenant's clusters and bare metal instances.
+---
+
+import VastStorageMap from '@site/static/media/diagrams/vast-storage-integration.svg';
+
+:::warning Alpha
+VAST storage is an alpha feature in vCluster Platform v5.1. Its resources, fields, and behavior can change before general availability.
+To join the early access program, contact vCluster Labs.
+:::
+
+Give every tenant its own VAST tenant and storage, ready when its clusters and instances are.
+vCluster Platform connects to a VAST cluster you already run and delivers each tenant's volumes over NFS to its clusters and bare metal instances.
+
+:::caution The storage network is the tenant boundary
+A VAST mount needs no credential.
+Any host that reaches a tenant's virtual IPs can mount that tenant's volumes.
+Use VAST storage for tenants that trust each other, unless you segment the storage network per tenant.
+See [Isolation limits in this release](#isolation-limits-in-this-release).
+:::
+
+## What VAST is
+
+[VAST Data](https://www.vastdata.com/) runs a software-defined storage cluster for AI and other data-intensive workloads.
+It serves the same data over NFS, SMB, and S3.
+This release delivers it over NFS.
+
+A VAST cluster serves many customers through VAST tenants.
+Each VAST tenant has its own managers, views, capacity limit, and quality of service (QoS), and reaches the cluster through its own pool of virtual IPs (VIPs).
+These docs say *VAST tenant* for that unit, and *tenant* for the vCluster Platform tenant it belongs to.
+
+## Why it matters for an AI cloud
+
+Managed Kubernetes, Slurm, and inference services sell on short terms, so an AI cloud onboards and offboards tenants constantly.
+Every tenant needs its own storage, addresses, and quota.
+
+The integration makes storage part of the tenant's lifecycle:
+
+- **A VAST tenant for each tenant.** Each tenant gets its own VAST tenant, VIP pool, and quota, and sees only its own volumes in the platform.
+- **Storage that's ready at boot.** Clusters and bare metal instances get their volumes as they start, without manual work on VAST.
+- **Data that outlives compute.** Deleting a cluster or releasing an instance leaves the tenant's volumes and data in place for its next run.
+- **Quota that follows what you assign.** The platform sets each VAST tenant's capacity limit to the sum of the tenant's volume sizes, and never below 1 GiB.
+
+## How it works
+
+<figure>
+  <VastStorageMap style={{width: '100%', height: 'auto'}} role="img" aria-label="vCluster Platform runs on the control plane cluster and holds the VAST admin credential. Over the control path, it manages each tenant's VAST tenant, VIP pool, managers, quota, and views through the VAST management API. It delivers storage to the tenant's clusters and bare metal instances, which read and write directly to VAST over NFS on the data path, through the tenant's own VIP pool." />
+  <figcaption>The platform manages VAST over the control path and delivers storage to the tenant. The tenant's clusters and instances reach VAST directly over NFS on the data path.</figcaption>
+</figure>
+
+The platform holds the VAST admin credential, and that credential never reaches a tenant's cluster or instance.
+The platform works only in the control path, so mounted volumes keep working if it or the VAST management API is unavailable.
+
+Platform admins manage storage through four cluster-scoped resources in `management.loft.sh/v1`.
+
+| Resource | What it represents | What it maps to on VAST |
+| --- | --- | --- |
+| `Connector` with a `storage` section | One VAST cluster, with its management endpoint, admin credential, and the address range for tenant VIP pools. | The super admin manager the platform logs in as. |
+| `StorageProfile` | A class of storage on one connector, with VAST's own settings. | The settings for new VAST tenants and views. |
+| `StorageAccount` | A tenant's footprint on one connector. The platform creates it with the tenant's first volume. | A VAST tenant, with its VIP pool, managers, capacity limit, and QoS. |
+| `StorageVolume` | One volume of a given size, assigned to one tenant. | A view at `/<VAST tenant>/<volume>`, with its own view policy and quota. |
+
+## How tenants consume storage
+
+### Clusters
+
+A cluster attaches volumes by naming them in its `vcluster.com/storage-volumes` annotation, as an ordered, comma-separated list.
+The first volume usually gives the cluster its default StorageClass.
+The platform installs the [vast-csi](https://github.com/vast-data/vast-csi) driver in the cluster, and creates one StorageClass for each volume, named after the volume.
+Each claim becomes a directory under the volume's view, with a view and a quota of its own.
+The volume's quota bounds all of its claims together.
+See [Attach the volume to a cluster](../../vmetal/storage/set-up-vast-storage.mdx#5-attach-the-volume-to-a-cluster).
+
+### Bare metal instances
+
+An instance outside a cluster names its volumes, and where to mount them, in the `vcluster.com/storage-mounts` property.
+It mounts each volume's whole view over NFS at first boot, from one of the tenant's VIPs, and the mounts return after a reboot.
+See [Mount a volume on a bare metal instance](../../vmetal/storage/set-up-vast-storage.mdx#6-mount-a-volume-on-a-bare-metal-instance).
+
+## Tenant isolation and encryption
+
+These keep one tenant's storage away from another's in the platform and on the VAST management API:
+
+- **A separate VAST tenant.** The platform does its work inside each tenant's VAST tenant as a manager scoped to that tenant, so VAST itself keeps one tenant's API calls out of another's.
+- **Admin-only writes.** Only platform admins create, change, or delete storage. Tenants don't see storage profiles or accounts. Cluster agents and credentials that belong to no user or team can't read storage resources.
+- **No view of other tenants' volumes.** A tenant reads only its own volumes, with their size, phase, capacity, and encryption. A tenant's view of its volumes names no vendor, connector, or account, and another tenant's volume reads the same as one that doesn't exist.
+
+On the data path, the network is the only boundary between tenants. See [Isolation limits in this release](#isolation-limits-in-this-release).
+
+### Encryption at rest
+
+VAST encrypts a whole cluster or nothing, so on a VAST cluster that encrypts, every volume is encrypted.
+With an external key manager, the platform puts each new VAST tenant in an encryption group of its own, so each tenant has its own key.
+The key manager itself is the one configured for the VAST cluster, and the platform holds no keys and never talks to it.
+
+A volume that asks for encryption at rest is refused while the VAST cluster keeps its keys itself, and it's created once an external key manager is set.
+A volume that doesn't ask for encryption reports the difference in its `EncryptionMatched` condition, and keeps working.
+Encryption on VAST hasn't been tested in this release.
+
+### Isolation limits in this release
+
+- **The network is the only data path boundary.** A VAST mount needs no credential, and the platform's view policies don't restrict hosts unless the profile's view policy narrows them. Any host that reaches a tenant's VIPs can mount that tenant's volumes. For tenants that don't trust each other, put each tenant's hosts and VIP pool on a network segment of its own, outside the platform.
+- **Shared within a tenant.** Every project, cluster, and instance in a tenant shares its VIP pool and its VAST credentials. Any of them can reach every volume the tenant holds on that VAST cluster, whether it's attached or not.
+- **Broad cluster credentials.** The VAST manager in a tenant's cluster can create, change, and delete views and quotas inside that tenant's own VAST tenant. Give cluster admin access only to users you'd trust with all of the tenant's VAST data.
+- **No credential rotation.** Credentials stay the same after a detach, or after a tenant loses its grant, so a copy keeps working inside that tenant's own VAST tenant. To cut off a tenant completely, delete its volumes and then its storage account with `deletionPolicy: Delete`, which removes its VAST tenant, managers, and VIP pool. That deletes the tenant's data.
+- **Shared key manager.** Each tenant has its own encryption group and key, but every group uses the key manager configured for the VAST cluster.
+
+## Requirements
+
+**VAST**
+
+- A VAST cluster that the platform reaches on its management API (VMS), with a super admin manager for the platform. The alpha is tested with VAST 5.5.
+- Trash folder access turned on for the cluster. VAST deletes a volume's directory only through the trash folder, so without it the platform creates no tenant or volume, and deletes no volume.
+- A range of IPv4 addresses on VAST's data network for tenant VIP pools, set aside for this platform. Several platforms that share a VAST cluster need ranges that don't overlap.
+- For encryption at rest, encryption turned on for the cluster with an external key manager.
+
+**Tenant nodes and instances**
+
+- Network access to the tenant's VIPs on VAST's data network.
+- On instances, an NFS client. The mount step installs one with `apt-get`, `dnf`, or `yum` when it's missing.
+
+**Platform**
+
+- Clusters that attach storage run on [private nodes](/docs/vcluster/deploy/worker-nodes/private-nodes) or have a [standalone control plane](/docs/vcluster/deploy/control-plane/binary), so each tenant's CSI node plugin runs on that tenant's own nodes.
+- The platform delivers the driver to clusters through a [Stack](../../tenants/templates/what-are-stacks.mdx). That needs the `apps` license feature and an owner on the cluster or its project.
+- Clusters install vast-csi 2.7.3 from VAST's public Helm repository, `https://vast-data.github.io/vast-csi`.
+
+## Current scope
+
+The alpha covers creating, attaching, resizing, and deleting VAST storage for tenants.
+These limits apply in this release:
+
+- **One storage system per consumer.** A cluster or an instance uses volumes from one storage system.
+- **API first.** VAST connectors, storage profiles, and cluster attach are API only.
+- **NFSv3 in clusters.** Clusters mount over NFSv3 on TCP. A profile's mount options reach instances only.
+- **Instances mount once.** Adding or removing a volume needs a new instance. The platform doesn't report whether a mount succeeded.
+- **No object access or data services.** S3 and SMB access, snapshots, clones, and replication aren't available through the platform.
+
+## Next steps
+
+- [Set up VAST storage for tenants](../../vmetal/storage/set-up-vast-storage.mdx)
+- [WEKA with vCluster Platform](./weka.mdx)
+- [Manage connectors and tenant grants](../connectors-extensions/connectors/manage.mdx)
+- [Independently provisioned instances](../../vmetal/deploy/independently-provisioned-machines.mdx)

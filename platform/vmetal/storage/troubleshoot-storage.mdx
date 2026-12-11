@@ -1,0 +1,115 @@
+---
+title: Troubleshoot tenant storage
+sidebar_label: Troubleshoot storage
+sidebar_position: 4
+description: Diagnose a storage connector that doesn't connect, a volume that isn't Available, or a cluster whose storage doesn't attach, for WEKA and VAST storage.
+---
+
+import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
+import PageVariables from '@site/src/components/PageVariables';
+
+:::warning Alpha
+WEKA and VAST storage are alpha features in vCluster Platform v5.1. Their resources, fields, and behavior can change before general availability.
+:::
+
+Each storage resource explains a problem in its status.
+Start with the resource that shows the symptom:
+
+- **The platform can't reach the storage system.** Check the connector's `Connected` condition. See [A connector doesn't connect](#a-connector-doesnt-connect).
+- **A volume stays `Pending` or turns `Failed`.** Check the volume's `status.reason`. See [A volume isn't `Available`](#a-volume-isnt-available).
+- **A cluster has no StorageClass for a volume, or claims stay `Pending`.** Check the cluster's `StorageAttached` condition. See [Cluster storage doesn't attach](#cluster-storage-doesnt-attach).
+
+Run the `kubectl` commands on this page as a platform admin, against the platform's management API.
+To get a kubeconfig for it, run `vcluster platform connect management --print`.
+
+Set these values to match the resources you're checking:
+
+<PageVariables
+  CONNECTOR="vast-prod"
+  VOLUME="acme-datasets"
+  CLUSTER="training"
+  PROJECT="acme-training"
+/>
+
+## A connector doesn't connect
+
+Read the connector's `Connected` condition:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get connectors.management.loft.sh [[GLOBAL:CONNECTOR]] \\\n' +
+    '  -o jsonpath=\'{range .status.conditions[?(@.type=="Connected")]}{.status}{"\\t"}{.reason}{"\\n"}{end}\''}
+/>
+
+| Reason | What to do |
+| --- | --- |
+| `Unreachable` | The storage system didn't answer. Check that the platform reaches the management endpoints on the connector. |
+| `Refused` | The storage system rejected the login. Update the connector's username and password. The platform tries a refused password again every five minutes, so fix it before the storage system locks the account. |
+
+On a VAST connector, the `VIPCapacity` condition reports how much of the VIP range is left once a storage account uses the connector.
+When it's `False` with the reason `VIPRangeExhausted`, no new tenant's VIP pool fits.
+Widen `vipRange`, or lower `vipsPerPool` for new pools.
+
+## A volume isn't `Available`
+
+Read the volume's phase and reason:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get storagevolumes.management.loft.sh [[GLOBAL:VOLUME]] \\\n' +
+    '  -o jsonpath=\'{.status.phase}{"\\t"}{.status.reason}{"\\t"}{.status.message}{"\\n"}\''}
+/>
+
+Tenants see a neutral reason and message instead, so they're pointed to their platform admin.
+
+| Reason | Phase | What to do |
+| --- | --- | --- |
+| `WaitingForStorageAccount` | `Pending` | Wait for the tenant's storage account to become ready. If the account fails, a new volume fails with it and takes the account's reason, and its message starts with `storage account <name> failed:`. Fix the cause the account's `status.reason` names. A volume that already exists on the storage system keeps its phase. |
+| `WaitingForQuota` | `Pending` | Wait for the tenant's quota on the storage system to cover the new volume. A volume that grows stays `Available` while it waits, and its `Synced` condition shows this reason instead. |
+| `QuotaRefused` | `Failed` | The storage system refused the quota a new volume needs, often because it's larger than the free capacity. Read `status.message` for the storage system's answer. The platform retries, and retries at once after you change the volume. |
+| `ConnectorUnusable` | `Pending` | Grant the tenant use of the connector again. |
+| `KMSNotConfigured` | `Failed` | The volume asks for encryption at rest, and the storage system has no external key manager. Connect one, or create the volume without encryption. On VAST, turn on encryption for the cluster with an external key manager. |
+| `KMSNotReady` | `Pending` | VAST only. The tenant's encryption group isn't active, such as after its key was revoked. The volume is created once VAST reports the group active. |
+| `VIPRangeExhausted` | `Failed` | VAST only. The connector's VIP range has no room for the new tenant's pool. Widen `vipRange`, or lower `vipsPerPool` for new pools. The platform tries again every five minutes. |
+| `TrashFolderDisabled` | `Failed` | VAST only. Turn on trash folder access on the VAST cluster. The platform tries again every five minutes. |
+| `ProvisioningFailed` | `Failed` | Read `status.message` for the storage system's answer, and fix the profile or the volume. |
+| `VendorUnreachable` | `Pending`, then `Failed` after 15 minutes | Check that the storage system's management API is reachable. Only a volume still being created fails. An `Available` volume stays `Available`, and mounted volumes keep working while the API is down. |
+| `StorageAccountUnreachable` | `Failed` | The storage system didn't answer for the tenant's storage account for 15 minutes while the volume was being created. Check that its management API is reachable. |
+| `VolumeNotReady` | `Pending`, then `Failed` after two minutes | The storage system accepted the volume but hasn't finished it. It turns `Available` once the storage system is done. |
+
+## Cluster storage doesn't attach
+
+When the `kubectl annotate` command that attaches a volume fails with an error, nothing changed on the cluster.
+The error names the cause.
+For the checks the command runs, see step 5 of [Set up WEKA storage](./set-up-weka-storage.mdx#5-attach-the-volume-to-a-cluster) or [Set up VAST storage](./set-up-vast-storage.mdx#5-attach-the-volume-to-a-cluster).
+
+When the command succeeds but the cluster doesn't get its storage, read the cluster's `StorageAttached` condition:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get virtualclusterinstances.management.loft.sh [[GLOBAL:CLUSTER]] -n p-[[GLOBAL:PROJECT]] \\\n' +
+    '  -o jsonpath=\'{range .status.conditions[?(@.type=="StorageAttached")]}{.status}{"\\t"}{.reason}{"\\t"}{.message}{"\\n"}{end}\''}
+/>
+
+| Reason | What to do |
+| --- | --- |
+| `WaitingForTenantCluster` | The cluster isn't ready, such as while it sleeps. Storage attaches once it's ready. |
+| `UnsupportedCluster` | Storage needs a cluster on private nodes or with a standalone control plane. |
+| `FeatureNotAllowed` | The license needs the `apps` feature. |
+| `OwnerRequired` | Set an owner on the cluster or its project. |
+| `StorageNotAvailable` | A volume that was already attached stopped being `Available`. Check its reason under [A volume isn't `Available`](#a-volume-isnt-available). The cluster keeps the volume meanwhile. |
+| `ConnectorUnusable` | The tenant may no longer use an attached volume's connector. The cluster keeps the volume. Grant the tenant use of the connector again. |
+| `CredentialsMissing` | The tenant's credentials on the storage system don't exist yet. It clears once the tenant's storage account is ready. |
+| `DeployConflict` | The cluster's template already deploys the storage driver, the WEKA operator or vast-csi. Remove it from the template. |
+| `ClientProgressing` | WEKA only. The WEKA client is starting. It clears on its own. |
+| `ClientNoNodes` | WEKA only. Label the nodes that run the WEKA client `weka.io/supports-clients=true`, or match the connector's node selector. |
+| `ClientNoDriver` | WEKA only. The WEKA client is still fetching or building its kernel driver on a node. This normally clears within a few minutes. If it persists, WEKA has no driver for that node's kernel. Use a supported kernel, or set `client.driversBuildId` on the connector. |
+
+`StorageAttached` can also be `True` with the reason `NoDefaultStorageClass`.
+On WEKA, that means the first volume's filesystem requires a mount token, so the cluster has no default StorageClass, and claims must name `<volume>.filesystem`.
+
+## Related resources
+
+- [Set up WEKA storage for tenants](./set-up-weka-storage.mdx)
+- [Set up VAST storage for tenants](./set-up-vast-storage.mdx)
+- [Detach and delete tenant storage](./detach-and-delete-storage.mdx)

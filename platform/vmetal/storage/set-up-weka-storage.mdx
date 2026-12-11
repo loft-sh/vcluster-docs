@@ -23,14 +23,14 @@ Then a cluster claims space from that volume, and a bare metal instance mounts i
 Platform admins create connectors, profiles, accounts, and volumes.
 Project users attach volumes to their clusters and create claims.
 
-For how the integration works and what it isolates, see [WEKA with vCluster Platform](../../integrations/weka.mdx).
+For how the integration works and what it isolates, see [WEKA with vCluster Platform](../../integrations/storage/weka.mdx).
 
 Run every `kubectl` command in this guide as a platform admin, against the platform's management API, unless a step says otherwise.
 To get a kubeconfig for it, run `vcluster platform connect management --print`.
 
 ## Before you begin
 
-- A WEKA system, tenant nodes, and a platform that meet the [requirements](../../integrations/weka.mdx#requirements).
+- A WEKA system, tenant nodes, and a platform that meet the [requirements](../../integrations/storage/weka.mdx#requirements).
 - A tenant with a project. See [Create and configure tenants](../../tenants/manage-tenants/create-and-configure-tenants.mdx).
 - To attach storage to a cluster, a cluster in one of the tenant's projects.
 - To mount storage on an instance, a node provider with a node type for instances outside a cluster. See [Independently provisioned instances](../deploy/independently-provisioned-machines.mdx).
@@ -243,10 +243,13 @@ Wait for the volume to become available:
     '  -o jsonpath=\'{.status.phase}\''}
 />
 
-The volume is `Pending` while the platform creates the WEKA tenant, users, and filesystem.
-It turns `Available` once the filesystem is ready.
-A `Failed` volume names the cause in `status.reason` and `status.message`.
-See [Volume status reasons](#volume-status-reasons) for what each reason means.
+The command prints one of these phases:
+
+| Phase | What it means | What to do |
+| --- | --- | --- |
+| `Pending` | The platform is creating the WEKA tenant, users, and filesystem. | Wait. A volume that stays `Pending` says why in `status.reason`. |
+| `Available` | The filesystem is ready. | Attach the volume to a cluster or mount it on an instance. |
+| `Failed` | Creation stopped. `status.reason` and `status.message` name the cause. | Fix the cause. See [A volume isn't `Available`](./troubleshoot-storage.mdx#a-volume-isnt-available). |
 
 To grow a volume, raise `spec.size`.
 The platform raises the WEKA tenant's quota to cover the new size, then grows the volume.
@@ -256,17 +259,19 @@ Click <Button>Create Storage</Button> to create one there.
 
 ## 5. Attach the volume to a cluster
 
+:::note
 A project user with access to the cluster can do this step.
+:::
 
 Name the volume in the cluster's `vcluster.com/storage-volumes` annotation.
 Attaching is API only in this release.
-The API refuses the annotation up front, so the attach never starts, when a volume it adds:
+If any of the following is true for a volume you add, the `kubectl annotate` command fails with an error, and nothing changes on the cluster:
 
-- Isn't `Available`, such as one that's still `Pending`.
-- Is on a different WEKA system than the cluster's other volumes.
-- Is on a connector the tenant may no longer use.
+- It isn't `Available`, such as one that's still `Pending`.
+- It's on a different WEKA system than the cluster's other volumes.
+- It's on a connector the tenant may no longer use.
 
-It also refuses the annotation on an externally managed cluster.
+It also fails on an externally managed cluster.
 
 <InterpolatedCodeBlock
   language="bash"
@@ -296,20 +301,7 @@ While the client starts, it prints `False` with the reason `ClientProgressing`, 
 Each attached volume lists the cluster in its `status.usedBy`, with the StorageClass the cluster uses and whether it's the default.
 
 When it prints `False`, the condition's reason says why.
-These reasons cover problems that come up after the API accepts the annotation.
-Common reasons include:
-
-| Reason | What to do |
-| --- | --- |
-| `WaitingForTenantCluster` | The cluster isn't ready, such as while it sleeps. Storage attaches once it's ready. |
-| `UnsupportedCluster` | Storage needs a cluster on private nodes or with a standalone control plane. |
-| `FeatureNotAllowed` | The license needs the `apps` feature. |
-| `OwnerRequired` | Set an owner on the cluster or its project. |
-| `StorageNotAvailable` | A volume that was already attached stopped being `Available`. Check its [status reason](#volume-status-reasons). The cluster keeps the volume meanwhile. |
-| `ConnectorUnusable` | The tenant may no longer use an attached volume's connector. The cluster keeps the volume. Grant the tenant use of the connector again. |
-| `ClientNoNodes` | Label the nodes that run the WEKA client `weka.io/supports-clients=true`, or match the connector's node selector. |
-| `ClientNoDriver` | The WEKA client is still fetching or building its kernel driver on a node. This normally clears within a few minutes. If it persists, WEKA has no driver for that node's kernel. Use a supported kernel, or set `client.driversBuildId` on the connector. |
-| `DeployConflict` | The cluster's template already deploys the WEKA operator. Remove it from the template. |
+See [Cluster storage doesn't attach](./troubleshoot-storage.mdx#cluster-storage-doesnt-attach).
 
 When the attach gives the cluster a default StorageClass, it removes the default mark from the cluster's own `local-path` class.
 The mark returns once no attached volume gives the cluster a default class.
@@ -318,7 +310,10 @@ If the first volume's filesystem requires a mount token, the cluster gets no def
 
 ### Claim storage inside the cluster
 
+:::note
 A project user with access to the cluster can do this step.
+:::
+
 Connect to the cluster:
 
 <InterpolatedCodeBlock
@@ -399,84 +394,13 @@ The mount step runs once.
 To add or remove a volume, create a new instance.
 An instance that joins a cluster gets its storage through the cluster instead.
 
-## 7. Detach and delete storage
+## Detach and delete storage
 
-**Detach a volume from a cluster.** Remove its name from the cluster's `vcluster.com/storage-volumes` annotation.
-To detach the last volume, remove the annotation:
-
-<InterpolatedCodeBlock
-  language="bash"
-  code={'kubectl annotate virtualclusterinstances.management.loft.sh [[GLOBAL:CLUSTER]] -n p-[[GLOBAL:PROJECT]] vcluster.com/storage-volumes-'}
-/>
-
-The platform refuses the detach while a claim is bound to the volume, or while a deleted claim's directory is still being removed, so delete those claims first.
-It also refuses the detach while it can't reach the cluster to check for claims, so wake a sleeping cluster first.
-Deleting a claim on the volume's own StorageClass also deletes its directory and the data in it.
-A detach removes the volume's StorageClasses from the cluster.
-Detaching the cluster's last volume also removes the WEKA operator, the WEKA client, and the credentials.
-The volume and its data remain.
-
-:::danger Deleting a volume deletes its data
-Deleting a `StorageVolume` deletes its WEKA filesystem and every file in it.
-The platform refuses the delete while a cluster's `vcluster.com/storage-volumes` annotation names the volume.
-It doesn't check instances, so a volume mounted on an instance can still be deleted.
-:::
-
-**Delete a volume:**
-
-<InterpolatedCodeBlock
-  language="bash"
-  code={'kubectl delete storagevolumes.management.loft.sh [[GLOBAL:VOLUME]]'}
-/>
-
-**Remove a tenant's storage entirely.** Delete its volumes first, then its storage account.
-A storage account stays after its last volume is gone, until you delete it.
-Its `deletionPolicy` decides whether the delete removes the WEKA tenant and its users.
-
-The platform refuses a delete while storage sits below it, so delete in this order:
-
-1. Delete the volumes.
-2. Delete the storage accounts and the profiles the volumes used.
-3. Delete the connector or the tenant.
-
-Deleting a connector, profile, or tenant removes nothing on WEKA.
-
-### Clean up a deleted cluster's claims
-
-Deleting a cluster leaves each of its claims' directories in the volume, with its quota.
-They stay until you remove them or delete the volume.
-Each directory is `csi-volumes/pvc-<uid>-<hash>` in the volume's filesystem, where `pvc-<uid>` is the name of the claim's PersistentVolume.
-To tell the directories apart later, run `kubectl get pv` in the cluster before you delete it.
-
-To remove a directory, mount the whole volume on an instance outside a cluster, as in [step 6](#6-mount-a-volume-on-a-bare-metal-instance).
-Then delete the directory on that instance:
-
-<InterpolatedCodeBlock
-  language="bash"
-  code={'sudo rm -rf [[GLOBAL:MOUNT_PATH]]/csi-volumes/[[VAR:CLAIM_DIRECTORY:pvc-<uid>-<hash>]]'}
-/>
-
-WEKA removes the directory's quota with the directory.
-
-## Volume status reasons
-
-A volume that isn't `Available` explains why in `status.reason`.
-Tenants see a neutral reason and message instead, so they're pointed to their platform admin.
-
-| Reason | Phase | What to do |
-| --- | --- | --- |
-| `WaitingForStorageAccount` | `Pending` | Wait for the tenant's storage account to become ready. If the account fails, a new volume fails with it and takes the account's reason, and its message starts with `storage account <name> failed:`. Fix the cause the account's `status.reason` names. A volume that already has its filesystem keeps its phase. |
-| `WaitingForQuota` | `Pending` | Wait for the WEKA tenant's quota to cover the new volume. A volume that grows stays `Available` while it waits, and its `Synced` condition shows this reason instead. |
-| `QuotaRefused` | `Failed` | WEKA refused the quota a new volume needs, often because it's larger than WEKA's free capacity. Read `status.message` for WEKA's answer. The platform retries, and retries at once after you change the volume. |
-| `ConnectorUnusable` | `Pending` | Grant the tenant use of the connector again. |
-| `KMSNotConfigured` | `Failed` | Connect an external key manager to WEKA, or create the volume without encryption. |
-| `ProvisioningFailed` | `Failed` | Read `status.message` for WEKA's answer, and fix the profile or the volume. |
-| `VendorUnreachable` | `Pending`, then `Failed` after 15 minutes | Check that WEKA's management API is reachable. Only a volume still being created fails. An `Available` volume stays `Available`, and mounted volumes keep working while the API is down. |
-| `StorageAccountUnreachable` | `Failed` | WEKA didn't answer for the tenant's storage account for 15 minutes while the volume was being created. Check that WEKA's management API is reachable. |
-| `VolumeNotReady` | `Pending`, then `Failed` after two minutes | WEKA accepted the filesystem but hasn't finished it. It turns `Available` once WEKA is done. |
+To detach a volume from a cluster, delete volumes, or remove a tenant's storage when it offboards, see [Detach and delete tenant storage](./detach-and-delete-storage.mdx).
 
 ## Next steps
 
-- [WEKA with vCluster Platform](../../integrations/weka.mdx)
+- [Troubleshoot tenant storage](./troubleshoot-storage.mdx)
+- [WEKA with vCluster Platform](../../integrations/storage/weka.mdx)
 - [Manage connectors and tenant grants](../../integrations/connectors-extensions/connectors/manage.mdx)
 - [Machine types and node types](../concepts/machine-types-and-nodetypes.mdx)
