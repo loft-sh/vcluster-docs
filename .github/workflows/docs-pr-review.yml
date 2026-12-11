@@ -1,0 +1,97 @@
+# Run the Docs Team's fact check and docs review on engineer docs PRs (ENGAI-462).
+#
+# The managed agent `docs-team-docs-pr-review` (loft-sh/ai-agents docs-team/) loads the
+# docs-fact-check and docs-review skills from the PR's base SHA and reads product source
+# through a read-only GitHub App. This workflow decides who gets reviewed, starts the
+# session through workload identity federation (no stored Anthropic key), and posts the
+# reply as one comment per head.
+#
+# A consumer of the unprivileged `Pull request events` relay, like backport-docs.yml: it runs
+# from the default branch, checks out only the resolver and the review script at github.sha,
+# and acts on the resolver's API-validated PR state. No PR code is checked out or run.
+#
+# Reviewed: PRs into main when opened, reopened or marked ready for review. Skipped without
+# starting a session: drafts, bot authors, Docs Team authors (djwfyi, feorlen) and PRs with
+# no .md or .mdx changes. Adding the `ai-review` label forces a run; remove and re-add it to
+# run again after new pushes.
+name: Docs PR review
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- default-branch checkout and API-validated PR identity; no contributor code executes
+    workflows: ['Pull request events']
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  gate:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      number: ${{ steps.decide.outputs.number }}
+    steps:
+      - name: Check out trusted resolver and review script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/resolve-docs-pr-event
+            .github/scripts
+
+      - name: Resolve pull request event
+        id: event
+        uses: ./.github/actions/resolve-docs-pr-event # zizmor: ignore[self-repository] -- resolver comes from the explicit default-branch checkout above
+        with:
+          source-workflow: .github/workflows/pull-request-events.yaml
+          github-token: ${{ github.token }}
+          expected-base: main
+
+      - name: Decide whether this PR gets a review
+        id: decide
+        if: steps.event.outputs.eligible == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RESOLVED_PR_EVENT_PATH: ${{ steps.event.outputs.event-path }}
+        run: python3 .github/scripts/docs_pr_review.py gate
+
+  review:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    # Job level: only a review that will run joins the group, and a newer one replaces it.
+    concurrency:
+      group: docs-pr-review-${{ needs.gate.outputs.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Holds the four non-secret WIF ids. Its deployment branch policy allows main only, and
+    # the Docs Team workspace's federation rule trusts this environment's subject only.
+    environment: docs-pr-review
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - name: Check out the review script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Run the fact check and docs review and post the result
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.gate.outputs.number }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          BUDGET_CENTS: ${{ vars.DOCS_PR_REVIEW_BUDGET_CENTS }}
+        run: python3 .github/scripts/docs_pr_review.py run
