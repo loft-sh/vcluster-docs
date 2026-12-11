@@ -142,6 +142,7 @@ The version is deployed hidden, then exposed via a config flip PR on release day
 - [ ] Update: End of support dates for older versions
 - [ ] Update: End of life dates
 - [ ] Verify: Dates follow platform lifecycle policy
+- [ ] Check: `docs/lifecycle.mdx` (Release lifecycle). Its table builds from both supported-versions partials, so don't edit the table. Confirm the hand-written examples in its prose (the LTS standard dates, the shared v5 lifecycle example, and the Platform/vCluster EOL example) are still current
 
 ### Item 8: Update Compatibility Matrix
 

@@ -171,8 +171,9 @@ User performs:
 2. Review enterprise/pro tags (manual)
 3. Update support dates AND the Default Kubernetes Version column in `vcluster/reference/lifecycle-policy.mdx` (`docs/_partials/vcluster_supported_versions.mdx`)
 4. Update compatibility matrix in same file
-5. Verify partials PR merged (automated PR)
-6. Run hurl tests after PR deployed
+5. Check `docs/lifecycle.mdx` (Release lifecycle). Its table renders from both supported-versions partials, so step 3 updates it. Only the hand-written prose examples need checking
+6. Verify partials PR merged (automated PR)
+7. Run hurl tests after PR deployed
 
 ### Part 4: Config Flip PR (Release Day)
 
