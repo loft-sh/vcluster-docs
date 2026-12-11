@@ -49,7 +49,7 @@ spec:
   displayName: "Fleet Grafana"
   destination:
     cluster:
-      name: loft-cluster           # the reserved name for Platform's local cluster; don't change this
+      name: loft-cluster           # the cluster Platform runs on, named loft-cluster by default
   templateRef:
     name: fleet-observability-grafana
   parameters:
@@ -94,10 +94,12 @@ spec:
 | Parameter | Default | Description |
 |---|---|---|
 | `destinationNamespace` | `vcluster-platform` | Namespace for Grafana. |
-| `project` | `default` | Argo CD project that owns the application. |
+| `project` | `default` | Argo CD AppProject that owns the application. This is an Argo CD setting, not your Platform project. It must name an AppProject that exists in Argo CD. `default` exists out of the box. |
 | `platformHost` | Platform host | Platform host used to authenticate Grafana users. |
 | `grafanaAdminGroup` | _(empty)_ | Group mapped to the Grafana admin role. |
 | `grafanaCertSecret` | _(empty)_ | TLS Secret for Grafana serving. When empty, Platform self-signs a Secret named `grafana-server-tls`. |
+| `version` | `14.4.1` | Grafana Helm chart version. |
+| `repoURL` | Grafana community Helm repo | Helm repository for the Grafana chart. |
 | `resources` | _(empty)_ | Resource requests and limits for the Grafana container, as a multiline YAML block. See the example below. When empty, the chart default applies, which sets no requests or limits. |
 
 `resources` is a multiline parameter that takes the contents of a Kubernetes `resources`
@@ -136,7 +138,7 @@ by hand.
 ### Sign in
 
 The bundled Grafana is served at `https://<platform-host>/grafana/` and reverse-proxied by
-Platform. Sign in with Platform SSO; the local Grafana login form is disabled. Your Grafana
+Platform. Sign in with Platform SSO. The local Grafana login form is disabled. Your Grafana
 role follows your Platform group membership: members of the template's `grafanaAdminGroup`
 get the Grafana Admin role, everyone else gets Viewer. The Grafana role governs Grafana
 features, not which metrics you can read.
@@ -147,7 +149,7 @@ Three dashboards ship pre-provisioned:
 
 | Dashboard | View |
 |---|---|
-| **Fleet Observability** | Fleet-wide summary: cluster counts, GPU inventory and utilization, hardware-error hotspots, and per-tenant scrape health. |
+| **Fleet Observability** | Fleet-wide summary: cluster counts, GPU inventory and utilization, hardware-error hotspots, and per-cluster scrape health. |
 | **Cluster Metrics** | A single cluster or control plane cluster. Scope comes from the selected datasource, so there are no dashboard filters. |
 | **GPU Overview** | GPU fleet view: DCGM utilization, thermals, hardware-error signals, and NVSentinel fault detection. |
 
@@ -190,7 +192,7 @@ create them by hand:
 
 - A **fleet-wide** datasource with no scope headers, for fleet and platform-admin views. Its
   UID is derived from the observability connector Secret's `metadata.uid`.
-- A **per-tenant-cluster** datasource for each cluster, scoped to its project and
+- A **per-cluster** datasource for each cluster, scoped to its project and
   instance. Its UID is derived from the cluster's `status.serviceUID`.
 - A **per-control-plane-cluster** datasource for each control plane cluster.
 
@@ -255,14 +257,30 @@ kubectl get secret -n vcluster-platform "gateway-$CONNECTOR_ID-tls" -o jsonpath=
 export GATEWAY_CA_FILE=/tmp/gateway-ca.crt
 ```
 
+The examples below use the in-cluster Service name, which resolves only inside the Platform
+cluster. To run them from a workstation, forward the Query Proxy port and point the Service
+name at the tunnel with `curl --resolve`. The serving certificate covers the Service name,
+so `--cacert` verification still passes. It doesn't cover `127.0.0.1`.
+
+```bash
+GATEWAY_POD=$(kubectl get pod -n vcluster-platform -l app.kubernetes.io/name=gateway,app.kubernetes.io/instance="$CONNECTOR_ID" -o jsonpath='{.items[0].metadata.name}')
+kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8081:8081 &
+PF_PID=$!
+export GATEWAY_HOST="gateway-$CONNECTOR_ID.vcluster-platform.svc.cluster.local"
+export CURL_RESOLVE="--resolve $GATEWAY_HOST:8081:127.0.0.1"
+```
+
+Run `kill $PF_PID` when you're done. Inside the Platform cluster, skip this step and leave
+`CURL_RESOLVE` unset.
+
 ## Query a cluster
 
 Send a `metrics-reader` token from
-[Create a reader key](./configure-metrics-access.mdx#create-a-reader-key) and tenant scope
-headers:
+[Create a reader key](./configure-metrics-access.mdx#create-a-reader-key), which sets
+`METRICS_READER_TOKEN`, and cluster scope headers:
 
 ```bash
-curl -G \
+curl -G $CURL_RESOLVE \
   --cacert "$GATEWAY_CA_FILE" \
   -H "Authorization: Bearer $METRICS_READER_TOKEN" \
   -H "X-Vcluster-Platform-Project: my-project" \
@@ -271,7 +289,7 @@ curl -G \
   https://gateway-fleet-observability.vcluster-platform.svc.cluster.local:8081/api/v1/query
 ```
 
-The Query Proxy injects tenant scope into vector selectors before forwarding the query.
+The Query Proxy injects the cluster scope into vector selectors before forwarding the query.
 The backend receives an equivalent query constrained by:
 
 ```promql
@@ -282,10 +300,10 @@ vcluster_platform_instance="my-vcluster"
 ## Query a control plane cluster
 
 ```bash
-curl -G \
+curl -G $CURL_RESOLVE \
   --cacert "$GATEWAY_CA_FILE" \
   -H "Authorization: Bearer $METRICS_READER_TOKEN" \
-  -H "X-Vcluster-Platform-Cluster: local-cluster" \
+  -H "X-Vcluster-Platform-Cluster: loft-cluster" \
   --data-urlencode 'query=sum(rate(apiserver_request_total[5m]))' \
   https://gateway-fleet-observability.vcluster-platform.svc.cluster.local:8081/api/v1/query
 ```
@@ -293,7 +311,7 @@ curl -G \
 The backend query is constrained by:
 
 ```promql
-vcluster_platform_cluster="local-cluster"
+vcluster_platform_cluster="loft-cluster"
 ```
 
 ## Use labels in PromQL

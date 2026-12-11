@@ -143,8 +143,8 @@ Common causes:
 |---|---|
 | Missing bearer token | Collector didn't set the `Authorization` header. |
 | Scope denied | Key scope doesn't include the requested cluster or control plane cluster. |
-| Ambiguous scope | Request included both cluster and tenant scope, or multiple values for one scope header. |
-| Headerless write rejected | The key has zero or multiple concrete tenant scopes, so scope can't be derived. |
+| Ambiguous scope | Request included both control plane cluster and cluster scope, or multiple values for one scope header. |
+| Headerless write rejected | The key is scoped to zero or several clusters, so scope can't be derived. |
 
 ## Gateway ignores connector changes
 
@@ -200,7 +200,7 @@ Work through the path in order:
 
 If the cluster runs on shared nodes without the HostPath Mapper, `otel-daemon` finds no
 pod logs and sends nothing, and it keeps running. The HostPath Mapper can make those logs
-available, but use Fleet Observability log collection only on private nodes for Platform v5.0. See
+available, but use Fleet Observability log collection only on private nodes. See
 [Collect pod logs](./collect-pod-logs.mdx).
 
 ## Queries are rejected
@@ -217,7 +217,7 @@ Common causes:
 |---|---|
 | HTTP `400` | Missing scope for a non-admin user, invalid scope matcher, or malformed PromQL. |
 | HTTP `403` | The user or key is authenticated but not authorized for the requested metrics scope. |
-| Query succeeds for admins only | The datasource is using the unscoped fleet-admin path. Add tenant or cluster scope headers for non-admin users. |
+| Query succeeds for admins only | The datasource is using the unscoped fleet-admin path. Add cluster or control plane cluster scope headers for non-admin users. |
 | Regex query rejected | Scope-controlling labels only allow equality or literal alternation regular expression matchers. |
 
 ## Platform labels are missing
@@ -228,7 +228,7 @@ If metrics arrive without `vcluster_platform_*` labels:
   don't get platform labels.
 - Confirm the collector used a valid metrics writer key and scope headers.
 - Confirm the backend stores labels from OTLP datapoint attributes.
-- Check whether the metric is expected to have tenant labels or only cluster labels.
+- Check whether the metric is expected to have project and instance labels or only the control plane cluster label.
 
 The Write Gateway strips caller-supplied platform labels and then stamps authenticated
 values. Empty authenticated values are dropped.
@@ -271,15 +271,19 @@ can't connect:
 
 ## Observability pods are OOMKilled or evicted
 
-The bundled templates deploy Prometheus, Grafana, and the collectors without an explicit
-`resources` block, so those pods likely end up in the `BestEffort` QoS class, which the
-kubelet evicts first under node pressure.
+The bundled templates leave their resource parameters empty by default, so Prometheus,
+Grafana, and the collectors run without requests or limits. Those pods are in the
+`BestEffort` QoS class, which the kubelet evicts first under node pressure.
 
 Check the QoS class, last container state, and status message:
 
 ```bash
 kubectl describe pod -n vcluster-platform <pod>
 ```
+
+Prometheus and Grafana run in `vcluster-platform` on the control plane cluster by default.
+Collectors run in the cluster's `observability` namespace, so run the command against the
+cluster for a collector pod.
 
 Look for `QoS Class`, `Last State`, and `Message` in the output.
 
@@ -335,8 +339,8 @@ that cluster that holds the non-resource grant.
 ## Platform API outage
 
 The gateway and query proxy fail closed when Platform authorization is unavailable.
-Previously allowed decisions can continue only until their short positive cache TTL
-expires.
+Previously allowed decisions keep working for up to 30 seconds, until their cache entry
+expires. A request with no cached decision fails after a 5-second timeout.
 
 Expected behavior:
 
@@ -365,8 +369,10 @@ Write Gateway metrics:
 ```bash
 CONNECTOR_ID=fleet-observability
 GATEWAY_POD=$(kubectl get pod -n vcluster-platform -l app.kubernetes.io/name=gateway,app.kubernetes.io/instance="$CONNECTOR_ID" -o jsonpath='{.items[0].metadata.name}')
-kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8889:8889
-curl http://127.0.0.1:8889/metrics
+kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8889:8889 &
+PF_PID=$!
+curl --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8889/metrics
+kill $PF_PID
 ```
 
 Query Proxy metrics:
@@ -374,6 +380,8 @@ Query Proxy metrics:
 ```bash
 CONNECTOR_ID=fleet-observability
 GATEWAY_POD=$(kubectl get pod -n vcluster-platform -l app.kubernetes.io/name=gateway,app.kubernetes.io/instance="$CONNECTOR_ID" -o jsonpath='{.items[0].metadata.name}')
-kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8080:8080
-curl http://127.0.0.1:8080/metrics
+kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8080:8080 &
+PF_PID=$!
+curl --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/metrics
+kill $PF_PID
 ```
