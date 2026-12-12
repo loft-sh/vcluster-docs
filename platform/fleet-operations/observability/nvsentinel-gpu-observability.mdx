@@ -24,6 +24,8 @@ NVSentinel into a cluster that runs GPU nodes, typically a cluster with private
 nodes. NVSentinel metrics then flow through the Fleet Observability pipeline like any other
 workload metrics and appear on the bundled GPU dashboards.
 
+**Who runs this:** a platform admin, once for each cluster that runs GPU nodes, after you deploy the NVIDIA GPU Operator there.
+
 ## Prerequisites
 
 - The [Argo CD integration](../../integrations/gitops-cicd/argocd/overview.mdx) is enabled.
@@ -39,7 +41,7 @@ The template deploys the upstream `nvsentinel` Helm chart from `oci://ghcr.io/nv
 In an `ArgoCDApplication`, reference it through `spec.templateRef.name: nvsentinel`. The
 Platform UI lists it as **NVSentinel**.
 
-NVSentinel is composed of independent components that you enable per deployment:
+NVSentinel consists of independent components that you enable per deployment:
 
 | Component | Default | What it does |
 |---|---|---|
@@ -61,10 +63,10 @@ With the defaults, NVSentinel only observes health events and metrics. Nothing a
 Some components can't start without others. The template enables the dependencies
 automatically, so the deployed application can differ from the toggles you set:
 
-- **MongoDB store** turns on whenever Fault Quarantine, Node Drainer, Fault Remediation,
-  or Health Events Analyzer is enabled, even if you leave **Enable MongoDB Store** off.
+- **MongoDB store** turns on whenever you enable Fault Quarantine, Node Drainer, Fault
+  Remediation, or Health Events Analyzer, even if you leave **Enable MongoDB Store** off.
   Those components coordinate through MongoDB change streams and crash without it.
-- **Janitor** turns on whenever Fault Remediation is enabled, because Fault Remediation
+- **Janitor** turns on whenever you enable Fault Remediation, because Fault Remediation
   can't reboot or terminate nodes without it.
 - The Janitor's default provider is `kind`, which only **simulates** reboots and
   terminations. Set the **Janitor Provider** parameter to your cloud provider (or
@@ -76,14 +78,14 @@ Node Drainer is the exception. It needs Fault Quarantine to have anything to dra
 the template doesn't turn on Fault Quarantine for you the way it does for the
 dependencies above. Set both `enableFaultQuarantine` and `enableNodeDrainer` to `"true"`
 yourself, as the [deploy example](#deploy-nvsentinel) does. Enabling Node Drainer alone
-deploys a drainer with no quarantined nodes to evict from.
+deploys a drainer that doesn't have any quarantined nodes to evict workloads from.
 :::
 
 ### When you need cert-manager
 
 With the observe-only defaults, NVSentinel runs without cert-manager. It becomes required when you enable any of the following:
 
-- **The internal MongoDB store.** TLS/mTLS is enabled by default, and cert-manager creates the server, client, and CA certificates. Fault Quarantine, Node Drainer, and Health Events Analyzer turn the MongoDB store on automatically, so they indirectly require cert-manager too.
+- **The internal MongoDB store.** The store uses TLS and mTLS by default, and cert-manager creates the server, client, and CA certificates. Fault Quarantine, Node Drainer, and Health Events Analyzer turn the MongoDB store on automatically, so they indirectly require cert-manager too.
 - **The Janitor or Fault Remediation.** The Janitor uses TLS certificates for its validating webhook and its provider gRPC endpoint.
 - **Chart features that aren't exposed as template parameters**, such as preflight checks (the mutating admission webhook needs TLS, and cert-manager is the default provider) and internal PostgreSQL with the chart's TLS configuration.
 
@@ -165,7 +167,7 @@ spec:
 The template defaults to `dryRun: "true"`. As with any dry run, NVSentinel runs the full
 detection and decision pipeline but skips changes to node state or workloads. **Dry run still writes real node annotations and labels, and still increments the metrics that feed the bundled GPU dashboard.**
 
-When a fault is detected in dry-run mode, NVSentinel:
+When NVSentinel detects a fault in dry-run mode, it:
 
 - Logs the intended action, for example `Cordoning node`.
 - Writes its own annotations and the `dgxc.nvidia.com/nvsentinel-state` label on the node to track the quarantine decision.
@@ -177,19 +179,19 @@ During a dry run, NVSentinel doesn't:
 - Evict workloads.
 - Reboot or terminate nodes.
 
-Because the metrics increment but nodes are not cordoned or evicted during a dry run, both the node object and the dashboard can look like a genuine quarantine happened.
+Because the metrics increment but NVSentinel doesn't cordon or evict nodes during a dry run, both the node object and the dashboard can look like a genuine quarantine happened.
 
 Use dry run to validate detection end to end. Inject or wait for a health event, confirm the logs, node annotations, and metrics, and then set `dryRun: "false"` to let NVSentinel cordon, drain, and remediate for real.
 
-Before turning dry run off, make sure the Janitor provider is set to a real provider, since the default `kind` provider only simulates reboots and terminations.
+Before turning dry run off, make sure you set the Janitor provider to a real provider, since the default `kind` provider only simulates reboots and terminations.
 
 ## Uninstall and cleanup
 
-Deleting the NVSentinel `ArgoCDApplication` prunes the workloads, but two artifacts are
-retained by design and stay in the cluster until you remove them:
+Deleting the NVSentinel `ArgoCDApplication` prunes the workloads, but by design two artifacts
+stay in the cluster until you remove them:
 
 - **MongoDB PVCs.** The three `datadir-mongodb-*` PVCs (10Gi each by default, 30Gi
-  total) survive uninstall so health-event history isn't destroyed by accident.
+  total) survive uninstall so you don't destroy health-event history by accident.
 - **Namespace.** The destination namespace (`nvsentinel`) stays `Active` with zero pods.
   Deleting it also removes the namespaced cert-manager resources (Certificates and
   Issuers) that NVSentinel created.
@@ -201,7 +203,7 @@ kubectl delete pvc -n nvsentinel datadir-mongodb-0 datadir-mongodb-1 datadir-mon
 kubectl delete namespace nvsentinel
 ```
 
-Neither carries blocking finalizers, so deletion completes cleanly.
+Neither has blocking finalizers, so deletion completes cleanly.
 
 :::warning
 Deleting the MongoDB PVCs permanently deletes NVSentinel's health-event history.
@@ -212,7 +214,7 @@ To remove the rest of the GPU stack, including the retained cert-manager CRDs, s
 
 ## Parameters
 
-The template groups parameters by component. All boolean parameters are passed as strings
+The template groups parameters by component. All boolean parameters take string values
 (`"true"` / `"false"`).
 
 ### Core parameters
@@ -261,7 +263,7 @@ The template groups parameters by component. All boolean parameters are passed a
 
 | Parameter | Default | Description |
 |---|---|---|
-| `assumeDriverInstalled` | `false` | Enable when NVIDIA drivers are preinstalled on the host rather than deployed by GPU Operator driver pods (`driver.enabled=false`). The labeler then marks all GPU nodes as having the driver installed instead of watching for driver pods. Without it there are no driver pods to detect, so the syslog and metadata DaemonSets never start on those nodes. |
+| `assumeDriverInstalled` | `false` | Enable when NVIDIA drivers are preinstalled on the host rather than deployed by GPU Operator driver pods (`driver.enabled=false`). The labeler then marks all GPU nodes as having the driver installed instead of watching for driver pods. Without it, the labeler doesn't find any driver pods, so the syslog and metadata DaemonSets never start on those nodes. |
 
 ### Metrics and operations parameters
 
@@ -278,7 +280,7 @@ The template groups parameters by component. All boolean parameters are passed a
 
 The Janitor talks to your infrastructure provider to reboot and terminate nodes. Pick the
 provider with `janitorProvider` and fill the matching provider section. The `kind` and
-`kwok` providers only simulate actions and are meant for test clusters.
+`kwok` providers only simulate actions. Use them only on test clusters.
 
 | Parameter | Default | Description |
 |---|---|---|

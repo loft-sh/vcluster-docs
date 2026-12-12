@@ -19,6 +19,8 @@ token and scope headers that match a `metrics-writer` access key.
 Deploy collectors once the gateway is running, as described in
 [Install the observability gateway](./install-observability-gateway.mdx).
 
+**Who runs this:** a platform admin, once for each cluster or control plane cluster you collect metrics from, after you set up the gateway.
+
 ## Deploy collectors with Argo CD
 
 Collectors run on every cluster and control plane cluster you want metrics from.
@@ -28,12 +30,12 @@ OpenTelemetry Collector by hand.
 
 :::note vCluster Standalone clusters
 The out-of-the-box collector path relies on the Argo CD integration, which vCluster
-Standalone clusters can't use. There is no bundled collector for them.
+Standalone clusters can't use. Platform doesn't provide a bundled collector for them.
 [Configure collectors manually](./configure-collectors-manually.mdx) instead.
 :::
 
 The collectors read the gateway endpoint, their `metrics-writer` token, and the gateway CA
-from a `metrics-writer` Secret in the collector namespace. The Secret carries three keys:
+from a `metrics-writer` Secret in the collector namespace. The Secret contains three keys:
 
 | Key | Content |
 |---|---|
@@ -60,7 +62,8 @@ How the Secret gets there depends on the destination:
 
   If the cluster's project belongs to a tenant, [grant the connector to that tenant](../../tenants/manage-tenants/create-and-configure-tenants.mdx#grant-object-access).
 
-  To deliver the Secret elsewhere, set `integrations.observability.gatewaySecret`. Set both
+  To create the Secret in a different namespace or under a different name, set
+  `integrations.observability.gatewaySecret`. Set both
   `namespace` and `name`, because the cluster rejects a `gatewaySecret` that sets only one:
 
   ```yaml title="vcluster.yaml"
@@ -82,7 +85,7 @@ How the Secret gets there depends on the destination:
       destinationNamespace: monitoring
       gatewaySecretName: fleet-metrics-writer
   ```
-- **Control plane cluster:** nothing delivers the Secret, so create it yourself, as
+- **Control plane cluster:** Platform doesn't create the Secret, so create it yourself, as
   described in [Create the Secret for a control plane cluster](#create-the-secret-for-a-control-plane-cluster).
 
 The walkthrough below deploys to a cluster. For a control plane cluster, swap
@@ -189,7 +192,7 @@ spec:
         memory: 512Mi
 ```
 
-The collectors stamp the request scope from the destination, so target a cluster
+The collectors set the request scope headers from the destination, so target a cluster
 for cluster-scoped writes or a control plane cluster for writes scoped to the control plane
 cluster. Set
 `destination.cluster` instead of `destination.virtualCluster` to target a control plane
@@ -207,7 +210,7 @@ See [Cluster backing store metrics](#cluster-backing-store-metrics) below.
 
 ### Create the Secret for a control plane cluster
 
-Nothing delivers the `metrics-writer` Secret to a control plane cluster, so create it
+Platform doesn't create the `metrics-writer` Secret on a control plane cluster, so create it
 before you deploy the collectors. Create the writer key first, as described in
 [Create a writer key for a control plane cluster](./configure-metrics-access.mdx#create-a-writer-key-for-a-control-plane-cluster).
 
@@ -239,15 +242,15 @@ kubectl create secret generic metrics-writer -n observability \
 
 Earlier versions of the `cluster-collector` template took the gateway endpoint and token as
 the `otlpEndpoint` and `bearerToken` parameters, plus `otlpInsecureSkipVerify` to skip
-certificate verification. These parameters are deprecated and will be removed in a later
-release. Until then, the template still reads them from existing applications:
+certificate verification. These parameters are deprecated, and a later release removes
+them. Until then, the template still reads them from existing applications:
 
 - **Both `otlpEndpoint` and `bearerToken` set:** the collectors keep working. They read the
   `otel-daemon-otlp-auth` and `otel-deploy-otlp-auth` Secrets the template renders from both
   parameters, not the `metrics-writer` Secret.
-- **Only one of them set**, such as `otlpEndpoint` with a hand-made `otel-otlp-auth` Secret:
+- **Only one of them set**, such as `otlpEndpoint` with an `otel-otlp-auth` Secret you created yourself:
   Platform can't render the application. The collectors keep running with the configuration
-  they had before the upgrade, but the application applies no further changes. Its `Synced`
+  they had before the upgrade, but the application doesn't apply any further changes. Its `Synced`
   condition reports `BuildApplicationFailed` with this message:
 
   ```text
@@ -258,13 +261,13 @@ release. Until then, the template still reads them from existing applications:
   re-create it, for example by reinstalling or rebuilding the cluster, Argo CD removes the
   collectors and metrics stop until you migrate.
 
-To move an application to the delivered `metrics-writer` Secret:
+To move an application to the `metrics-writer` Secret that the cluster creates:
 
 1. Upgrade the cluster to vCluster v0.38 or later, then turn on the observability
    integration in its `vcluster.yaml`, as described in
    [Deploy collectors with Argo CD](#deploy-collectors-with-argo-cd). Earlier vCluster
    versions don't have `integrations.observability`. The collectors must
-   reach the endpoint Platform hands out, which needs either a DNS mapping or a gateway
+   reach the endpoint Platform puts in the `metrics-writer` Secret, which needs either a DNS mapping or a gateway
    LoadBalancer depending on where the cluster runs. See
    [step 3 of the quickstart](./quickstart.mdx#3-turn-on-the-observability-integration).
    If the application's `destinationNamespace` isn't `observability`, also set
@@ -272,7 +275,7 @@ To move an application to the delivered `metrics-writer` Secret:
    match. For a control plane cluster,
    [create the Secret yourself](#create-the-secret-for-a-control-plane-cluster) instead.
 
-2. In the cluster, confirm the cluster delivered the Secret. A delivered Secret shows
+2. In the cluster, confirm that the cluster created the Secret. A Secret the cluster created shows
    `vcluster` in the `MANAGED-BY` column:
 
    ```bash
@@ -280,7 +283,7 @@ To move an application to the delivered `metrics-writer` Secret:
    ```
 
    If the column is empty, you created the Secret yourself, and the cluster doesn't
-   overwrite it. Delete it so the cluster can deliver its own.
+   overwrite it. Delete it so the cluster can create its own.
 
 3. In one edit, remove `otlpEndpoint`, `otlpInsecureSkipVerify`, and `bearerToken` from the
    `ArgoCDApplication`'s `spec.parameters`. Removing only one of `otlpEndpoint` and
@@ -303,8 +306,8 @@ To move an application to the delivered `metrics-writer` Secret:
    kubectl rollout restart daemonset,deployment -n observability -l app.kubernetes.io/name=opentelemetry-collector
    ```
 
-5. Argo CD prunes the Secrets the template rendered from `bearerToken`, but not a hand-made
-   `otel-otlp-auth` Secret. Delete it if it exists:
+5. Argo CD prunes the Secrets the template rendered from `bearerToken`, but not an
+   `otel-otlp-auth` Secret you created yourself. Delete it if it exists:
 
    ```bash
    kubectl delete secret otel-otlp-auth -n observability
@@ -323,11 +326,11 @@ collector reaches them with its own ServiceAccount token and the cluster's CA.
 | `vcluster-kine` | `/metrics/kine` | Embedded or external database. Requires vCluster v0.35.0 or later. |
 
 The cluster's own RBAC authorizes these scrapes. The template grants the collector's
-ServiceAccount `get` on both paths, so no action is needed unless you replace the bundled
-ClusterRole.
+ServiceAccount `get` on both paths, so you don't need to do anything unless you replace the
+bundled ClusterRole.
 
-Deployed etcd and external etcd aren't covered. vCluster serves no metrics route for either,
-so no scrape job collects them.
+The collectors don't scrape deployed etcd or external etcd. vCluster doesn't serve a metrics
+route for either one.
 
 To query the collected series, see
 [Query fleet metrics](./query-fleet-metrics.mdx#example-queries).
@@ -337,7 +340,7 @@ To query the collected series, see
 A cluster has one backing store, so only one of the two jobs ever returns data. The
 path for the other backing store doesn't exist on that cluster, so its job reports
 `up == 0` and logs a scrape failure on every scrape interval, for the lifetime of the
-cluster. This is expected, and a failing job doesn't affect the others on the collector.
+cluster. This is normal, and a failing job doesn't affect the others on the collector.
 
 Prometheus generates `up` itself rather than reading it from the target, so
 `metric_relabel_configs` can't drop it at the collector. Exclude both backing store jobs
