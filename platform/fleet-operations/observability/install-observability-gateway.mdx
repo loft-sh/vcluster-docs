@@ -31,8 +31,8 @@ Before you create the connector, prepare:
 - A metrics backend that ingests OTLP metrics and serves the Prometheus HTTP API for
   queries. It doesn't need to run on the same cluster as Platform. It can run anywhere the
   gateway can reach over the network. Deploy the bundled Prometheus out of the box with
-  the Argo CD integration, or bring your own.
-- A backend that needs no authentication beyond TLS or mTLS. Backends that require bearer
+  the Argo CD integration, or use an existing backend.
+- A backend that doesn't need any authentication beyond TLS or mTLS. Backends that require bearer
   token, basic, or API key authentication aren't supported. The gateway has no setting for
   a token or a static header, and the Query Proxy strips the caller's own `Authorization`
   header before it forwards reads.
@@ -46,8 +46,8 @@ Before you create the connector, prepare:
 - Optional custom gateway serving certificate or backend mTLS Secrets.
 
 :::note
-The observability gateway doesn't install or size the metrics backend for you. Bring your
-own, or deploy the bundled Prometheus backend with Argo CD as described below.
+The observability gateway doesn't install or size the metrics backend for you. Use an
+existing backend, or deploy the bundled Prometheus backend with Argo CD as described below.
 :::
 
 ## Deploy the metrics backend with Argo CD
@@ -56,7 +56,7 @@ If you use the [Argo CD integration](../../integrations/gitops-cicd/argocd/overv
 bundled Prometheus backend with the `fleet-observability-prometheus`
 `ArgoCDApplicationTemplate` instead of installing and sizing a backend by hand. The backend
 runs on the [local cluster](../../overview/architecture.mdx#connected-clusters-and-agents),
-the cluster where Platform itself is installed. Deploy it once, before you create the
+the cluster where Platform itself runs. Deploy it once, before you create the
 connector below.
 
 Deploy an `ArgoCDApplication` that references `fleet-observability-prometheus`. This
@@ -109,7 +109,7 @@ spec:
     In the <Label>Basics</Label> section, enter a <Label>Display name</Label> such as `Fleet metrics backend`.
   </Step>
   <Step>
-    From the <Label>Project</Label> dropdown, select the project that owns the application, such as `default`.
+    From the <Label>Project</Label> dropdown, select the Platform project to create the Argo CD application in, such as `default`. The project must already exist.
   </Step>
   <Step>
     Under <Label>Source</Label>, select <Label>From template</Label>.
@@ -131,12 +131,12 @@ spec:
 | Parameter | Default | Description |
 |---|---|---|
 | `destinationNamespace` | `vcluster-platform` | Namespace for the Prometheus backend. |
-| `project` | `default` | Argo CD AppProject that owns the application. This is an Argo CD setting, not your Platform project. It must name an AppProject that exists in Argo CD. `default` exists out of the box. |
+| `project` | `default` | Argo CD AppProject that the application belongs to. This is an Argo CD setting, not the Platform project you picked in the form. It must name an AppProject that exists in Argo CD. `default` exists out of the box. |
 | `repoURL` | Prometheus community Helm repo | Helm repository for the Prometheus chart. |
 | `version` | `29.39.0` | Prometheus Helm chart version. |
 | `prometheusStorageSize` | `20Gi` | Persistent volume size for Prometheus storage. Prometheus keeps data for 15 days, the chart default, with no size cap, and the template has no parameter to change it. A large fleet can fill the volume before 15 days, so size it for your active series count. |
 | `metricsBackendTLSSecret` | _(empty)_ | Existing mTLS Secret for the backend. When empty, Platform self-signs a Secret named `metrics-backend-mtls`. |
-| `resources` | _(empty)_ | Resource requests and limits for the Prometheus server container, as a multiline YAML block. See the example below. When empty, the chart default applies, which sets no requests or limits. |
+| `resources` | _(empty)_ | Resource requests and limits for the Prometheus server container, as a multiline YAML block. See the example below. When empty, the chart default applies, which doesn't set any requests or limits. |
 
 `resources` is a multiline parameter that takes the contents of a Kubernetes `resources`
 field.
@@ -152,8 +152,8 @@ spec:
         memory: 2Gi
 ```
 
-The connector you create below must use these endpoints when the template is deployed in
-its default namespace:
+When you deploy the template in its default namespace, the connector you create below must
+use these endpoints:
 
 ```yaml
 stringData:
@@ -162,18 +162,18 @@ stringData:
   metricsBackendCertSecretName: metrics-backend-mtls
 ```
 
-The `/api/v1/otlp` path is required for OTLP ingestion. If you change
+OTLP ingestion requires the `/api/v1/otlp` path. If you change
 `destinationNamespace`, replace `vcluster-platform` in both endpoints. If you supply
 `metricsBackendTLSSecret`, use that Secret name instead of `metrics-backend-mtls`.
 
-If `destinationNamespace` differs from the namespace where Platform is installed,
+If `destinationNamespace` differs from the namespace where Platform runs,
 Prometheus and the gateway no longer share a namespace, so the auto-generated mTLS Secret
 can't serve both sides on its own. See
 [Configure backend mTLS across namespaces or clusters](./gateway-networking-tls.mdx#configure-backend-mtls-across-namespaces-or-clusters).
 
 ## Create the connector Secret
 
-Create the Fleet Observability connector in the Platform namespace. Use no more than 51
+Create the Fleet Observability connector in the Platform namespace. Use at most 51
 lowercase letters, numbers, or hyphens for the connector ID, like the
 `fleet-observability` example. That keeps every name Platform derives from it predictable:
 the gateway resources as `gateway-<connector-id>`, the managed certificate Secret as
@@ -185,8 +185,8 @@ A longer or dotted connector ID is a technically valid Secret name, but Platform
 normalizes the derived names inconsistently, so they stop matching each other. Stick to a
 short, dot-free ID instead of working around this.
 
-The `loft.sh/connector-type: observability` label is required. Platform only recognizes and
-reconciles a Secret as an observability connector when this label is present.
+The connector needs the `loft.sh/connector-type: observability` label. Platform only
+recognizes and reconciles a Secret as an observability connector when it has this label.
 
 Mark the connector as the fleet default with the
 `platform.vcluster.com/fleet-observability-connector` label set to `"true"`. Only one
@@ -253,7 +253,7 @@ and the [Connector](../../api/resources/connector.mdx) API reference.
   </Step>
   <Step>
     Choose the gateway's Service type. Choose <Label>LoadBalancer</Label> when clusters
-    whose collectors run outside the Platform cluster deliver metrics or logs through this connector.
+    whose collectors run outside the Platform cluster send metrics or logs through this connector.
   </Step>
   <Step>
     If you deployed the bundled Prometheus, select `metrics-backend-mtls` in <Label>Metrics backend client certificate secret (optional)</Label>.
@@ -288,11 +288,11 @@ Platform reconciles the following resources:
 | `metricsBackendPromQLEndpoint` | Yes | Prometheus HTTP API endpoint queried by the Query Proxy. |
 | `metricsBackendInsecureSkipVerify` | No | Set to `"true"` only for test backends with unverifiable TLS. |
 | `metricsBackendServerName` | No | TLS server name override for the Query Proxy's PromQL reads. It doesn't affect OTLP writes, so the OTLP endpoint's certificate must still match the endpoint hostname. |
-| `observabilityGatewayCertSecretName` | No | Custom Secret with `tls.crt` and `tls.key` for gateway serving TLS. Include `ca.crt` when clients must trust a private CA. Platform creates a self-signed serving certificate when this key is omitted. |
+| `observabilityGatewayCertSecretName` | No | Custom Secret with `tls.crt` and `tls.key` for gateway serving TLS. Include `ca.crt` when clients must trust a private CA. Platform creates a self-signed serving certificate when you leave this key out. |
 | `metricsBackendCertSecretName` | No | Secret with `ca.crt`, `tls.crt`, and `tls.key` for mTLS to the backend. The gateway trusts the backend with `ca.crt` and presents the certificate and key as its client identity. `ca.crt` is optional when `metricsBackendInsecureSkipVerify` is `"true"`. |
 | `gatewayResources` | No | YAML `resources` block for the Write Gateway container. |
 | `queryProxyResources` | No | YAML `resources` block for the Query Proxy container. |
-| `serviceType` | No | Gateway Service type. Valid values are `ClusterIP`, the default, and `LoadBalancer`. Must be `LoadBalancer` when a cluster delivers metrics or logs through this connector and its collector runs outside the Platform cluster. See [Which clusters need a LoadBalancer gateway](./gateway-networking-tls.mdx#which-clusters-need-a-loadbalancer-gateway). |
+| `serviceType` | No | Gateway Service type. Valid values are `ClusterIP`, the default, and `LoadBalancer`. Must be `LoadBalancer` when a cluster sends metrics or logs through this connector and its collector runs outside the Platform cluster. See [Which clusters need a LoadBalancer gateway](./gateway-networking-tls.mdx#which-clusters-need-a-loadbalancer-gateway). |
 | `serviceAnnotations` | No | YAML map of annotations applied to a `LoadBalancer` gateway Service. |
 | `grafanaUrl` | Yes | Grafana that the Platform UI embeds on the Fleet Observability page and in each cluster's observability view. A Connector API create request that leaves it empty gets the Grafana that the **Fleet Observability: Grafana** Argo CD template deploys in the platform namespace. |
 | `grafanaInsecureSkipVerify` | No | Set to `"true"` only to test a Grafana endpoint with an unverifiable certificate. |

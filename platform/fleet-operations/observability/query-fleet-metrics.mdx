@@ -13,11 +13,11 @@ import Label from "@site/src/components/Label";
 import NavStep from "@site/src/components/NavStep";
 import FragmentProjectNamespaceNaming from "../../_fragments/namespace/project-namespace-naming.mdx";
 
-Query fleet metrics through the bundled Grafana, the fastest path once it's deployed, or
-directly against the Query Proxy's Prometheus-compatible HTTP API for automation and your
-own query clients. In both cases the Query Proxy authorizes each request with Platform,
-injects the requested scope into PromQL, and forwards the rewritten query to your metrics
-backend.
+You can query fleet metrics in two ways. The bundled Grafana is the quickest once it's
+deployed. For automation and your own query clients, call the Query Proxy's
+Prometheus-compatible HTTP API directly. Queries use PromQL, the Prometheus query
+language. Either way, the Query Proxy checks each request with Platform, limits the query
+to the scope you're allowed to read, and forwards it to your metrics backend.
 
 **Who runs this:** a platform admin. Tenant admins view the dashboards in the Platform UI
 instead. See [View Fleet Observability dashboards](./view-fleet-dashboards.mdx).
@@ -75,7 +75,7 @@ spec:
     In the <Label>Basics</Label> section, enter a <Label>Display name</Label> such as `Fleet Grafana`.
   </Step>
   <Step>
-    From the <Label>Project</Label> dropdown, select the project that owns the application, such as `default`.
+    From the <Label>Project</Label> dropdown, select the Platform project to create the Argo CD application in, such as `default`. The project must already exist.
   </Step>
   <Step>
     Under <Label>Source</Label>, select <Label>From template</Label>.
@@ -97,13 +97,13 @@ spec:
 | Parameter | Default | Description |
 |---|---|---|
 | `destinationNamespace` | `vcluster-platform` | Namespace for Grafana. |
-| `project` | `default` | Argo CD AppProject that owns the application. This is an Argo CD setting, not your Platform project. It must name an AppProject that exists in Argo CD. `default` exists out of the box. |
+| `project` | `default` | Argo CD AppProject that the application belongs to. This is an Argo CD setting, not the Platform project you picked in the form. It must name an AppProject that exists in Argo CD. `default` exists out of the box. |
 | `platformHost` | Platform host | Platform host used to authenticate Grafana users. |
 | `grafanaAdminGroup` | _(empty)_ | SSO group whose members get the Grafana Admin organization role. When empty, every user gets Viewer. |
 | `grafanaCertSecret` | _(empty)_ | TLS Secret for Grafana serving. When empty, Platform self-signs a Secret named `grafana-server-tls`. |
 | `version` | `14.4.1` | Grafana Helm chart version. |
 | `repoURL` | Grafana community Helm repo | Helm repository for the Grafana chart. |
-| `resources` | _(empty)_ | Resource requests and limits for the Grafana container, as a multiline YAML block. See the example below. When empty, the chart default applies, which sets no requests or limits. |
+| `resources` | _(empty)_ | Resource requests and limits for the Grafana container, as a multiline YAML block. See the example below. When empty, the chart default applies, which doesn't set any requests or limits. Without them, Grafana can use as much CPU and memory as the node allows, so set them for production. |
 
 `resources` is a multiline parameter that takes the contents of a Kubernetes `resources`
 field.
@@ -140,10 +140,11 @@ by hand.
 
 ### Sign in
 
-The bundled Grafana is served at `https://<platform-host>/grafana/` and reverse-proxied by
-Platform. Sign in with Platform SSO. The local Grafana login form is disabled. Members of
-the template's `grafanaAdminGroup` get the Admin role in the Grafana organization, and
-everyone else gets Viewer. Platform project and tenant roles don't map to Grafana roles.
+Platform serves the bundled Grafana at `https://<platform-host>/grafana/` through a reverse
+proxy. Sign in with Platform SSO. The template turns off the local Grafana login form.
+Members of the template's `grafanaAdminGroup` get the Admin role in the Grafana
+organization. Platform admins and tenant admins who aren't in that group get Viewer,
+including when they open the embedded dashboards in the Platform UI. Platform project and tenant roles don't map to Grafana roles.
 The Grafana role governs Grafana features, such as editing dashboards, not which metrics
 you can read.
 
@@ -160,13 +161,13 @@ Platform UI embeds them on the **Fleet Observability** page and each cluster's
 Platform auto-provisions Prometheus datasources that point at the Query Proxy. You don't
 create them by hand:
 
-- A **fleet-wide** datasource with no scope headers, for fleet and platform-admin views. Its
-  UID is derived from the observability connector Secret's `metadata.uid`.
+- A **fleet-wide** datasource without scope headers, for fleet and platform-admin views.
+  Platform derives its UID from the observability connector Secret's `metadata.uid`.
 - A **tenant fleet** datasource, which the Fleet Observability page uses for tenant
   admins. It returns only the clusters the tenant can see. Its UID is the fleet-wide UID
   with a `-t` suffix.
 - A **per-cluster** datasource for each cluster, scoped to its project and
-  instance. Its UID is derived from the cluster's `status.serviceUID`.
+  instance. Platform derives its UID from the cluster's `status.serviceUID`.
 - A **per-control-plane-cluster** datasource for each control plane cluster.
 
 Cluster datasources inject scope through request headers:
@@ -183,7 +184,7 @@ secureJsonData:
 ```
 
 Control plane cluster datasources set `X-Vcluster-Platform-Cluster` instead, and the
-fleet-wide datasource sets no scope headers.
+fleet-wide datasource doesn't set any scope headers.
 
 ### Authorization with your access key
 
@@ -194,11 +195,11 @@ Grafana users don't need a static `metrics-reader` key.
 
 The Query Proxy authorizes every query as your user, so the datasource you pick can't widen
 your access. If you select the fleet-wide datasource, you still only get the metrics your
-access key is allowed to read. Only Platform admins receive fleet-wide results from it.
+access key can read. Only Platform admins receive fleet-wide results from it.
 
 ## Endpoint
 
-Query the Query Proxy's HTTP API directly when you automate reads or bring your own query
+Query the Query Proxy's HTTP API directly when you automate reads or use your own query
 client. Inside the Platform cluster:
 
 ```text
@@ -217,11 +218,12 @@ https://<loadbalancer-address>:8081/api/v1/query
 ```
 
 See [Expose the gateway with a LoadBalancer](./gateway-networking-tls.mdx#expose-the-gateway-with-a-loadbalancer)
-to enable it and retrieve the address. Scope headers and `metrics-reader` authorization are
-unchanged; only the host differs.
+to enable it and retrieve the address. Only the host differs. Scope headers and
+`metrics-reader` authorization stay the same.
 
 The gateway always uses TLS. For the default Platform-managed certificate, read `ca.crt`
-from the `gateway-<connector-id>-tls` Secret and make it available to your query client. The
+from the `gateway-<connector-id>-tls` Secret and make it available to your query client.
+Without it, the client can't verify the gateway's certificate and the connection fails. The
 examples use its local path through the `GATEWAY_CA_FILE` environment variable:
 
 ```bash
@@ -263,7 +265,7 @@ curl -G $CURL_RESOLVE \
 ```
 
 The Query Proxy injects the cluster scope into vector selectors before forwarding the query.
-The backend receives an equivalent query constrained by:
+The backend receives an equivalent query limited by these labels:
 
 ```promql
 vcluster_platform_project="my-project",
@@ -281,7 +283,7 @@ curl -G $CURL_RESOLVE \
   https://gateway-fleet-observability.vcluster-platform.svc.cluster.local:8081/api/v1/query
 ```
 
-The backend query is constrained by:
+The Query Proxy limits the backend query with this label:
 
 ```promql
 vcluster_platform_cluster="loft-cluster"
@@ -289,8 +291,10 @@ vcluster_platform_cluster="loft-cluster"
 
 ## Use labels in PromQL
 
-You can also include scope labels directly in PromQL. Equality matchers and literal
-alternation regular expression matchers are allowed on scope-controlling labels.
+You can also include scope labels directly in PromQL. A label matcher is the operator that
+compares a label with a value in a selector, such as `=` for an exact match or `=~` for a
+regular expression. On labels that control scope, the Query Proxy accepts `=` and `=~`
+with a literal list of alternatives, such as `"api|worker"`.
 
 ```promql
 sum by (vcluster_platform_project, vcluster_platform_instance) (
@@ -331,7 +335,7 @@ sum by (vcluster_platform_cluster, verb) (
 )
 ```
 
-GPU utilization by cluster, when DCGM metrics are collected:
+GPU utilization by cluster, when the collectors scrape NVIDIA DCGM metrics:
 
 ```promql
 avg by (vcluster_platform_project, vcluster_platform_instance, gpu) (
@@ -386,7 +390,7 @@ scope these queries to clusters you know use that backing store. See
 
 ## Query failures
 
-If a query is rejected, check:
+If the Query Proxy rejects a query, check:
 
 - The bearer token has `metrics-reader` scope or the signed-in user can read metrics
   for the requested resource.

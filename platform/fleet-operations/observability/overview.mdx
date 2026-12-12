@@ -10,15 +10,15 @@ import FeatureTable from '@site/src/components/FeatureTable';
 
 <FeatureTable names="fleet-observability" />
 
-Fleet Observability gives platform admins one view of GPU and hardware health across
-the clusters and
-<GlossaryTerm term="control-plane-cluster">control plane clusters</GlossaryTerm> that
-<GlossaryTerm term="vcluster">vCluster</GlossaryTerm> Platform manages, across every
-tenant. It tracks GPU utilization, temperature, power, and hardware errors, and the
+Fleet Observability gives platform admins one view of GPU and hardware health. The view
+covers every cluster and
+<GlossaryTerm term="control-plane-cluster">control plane cluster</GlossaryTerm> that
+<GlossaryTerm term="vcluster">vCluster</GlossaryTerm> Platform manages, in every tenant.
+It tracks GPU utilization, temperature, power, and hardware errors, and the
 cluster and node state around them.
 
 Collectors in each cluster send metrics to an observability gateway that Platform runs.
-The gateway checks that each sender is allowed to write, labels the data with the project
+The gateway checks that each sender has permission to write, labels the data with the project
 and cluster it came from, and passes it to your metrics backend, such as Prometheus.
 Grafana and other tools read the metrics back through the same gateway, and each reader
 only sees the data it has access to.
@@ -37,9 +37,9 @@ own tenant.
 
 | Role | What they do | Metrics they see | Where it's covered |
 |---|---|---|---|
-| Platform admin | Sets it up, rolls out collectors, watches GPU and hardware health across the fleet, and changes the dashboards. | Every cluster and control plane cluster | This section |
+| Platform admin | Sets it up, deploys collectors, watches GPU and hardware health across the fleet, and changes the dashboards. | Every cluster and control plane cluster | This section |
 | Tenant admin | Views the dashboards for their tenant, such as GPU utilization. Doesn't set it up or change it. | Only the clusters and control plane clusters their tenant can see | [View Fleet Observability dashboards](./view-fleet-dashboards.mdx) |
-| Project admin or project user | Nothing today. The Platform UI has no metrics view for these roles. | None | Not covered |
+| Project admin or project user | Nothing. The Platform UI doesn't show Fleet Observability metrics to these roles. | None | Not covered |
 
 ## Get started
 
@@ -72,20 +72,24 @@ logs itself. See [Collect pod logs](./collect-pod-logs.mdx).
 Fleet Observability runs the metrics gateway and Grafana datasources on the platform
 cluster, so it requires a platform cluster that can run those applications. It is
 currently not available when the platform runs on embedded Kubernetes, which backs the
-external-database and multi-region platform features. In those deployments Fleet
-Observability is turned off automatically.
+external-database and multi-region platform features. In those deployments Platform
+turns Fleet Observability off automatically.
 
-To check, find the Platform Helm release and read its values. Installs with the
-`vcluster platform start` command name the release `loft`:
+To check, find the Platform Helm release and read its values. If you installed Platform
+with the `vcluster platform start` command, the release is named `loft`.
 
 ```bash
 helm list -n vcluster-platform
 helm get values <release-name> -n vcluster-platform
 ```
 
-Platform runs on embedded Kubernetes if the values set `config.database.enabled: true`,
-`multiRegion.enabled: true`, or `env.LOFT_EMBEDDED_K8S: "true"`. Substitute your namespace
-if you installed Platform in a different one.
+Platform runs on embedded Kubernetes if any of these values is true:
+
+- `config.database.enabled`
+- `multiRegion.enabled`
+- `env.LOFT_EMBEDDED_K8S`
+
+If you installed Platform in a different namespace, use that namespace in the commands.
 :::
 
 ## Architecture
@@ -105,7 +109,7 @@ The architecture has three main parts:
   clusters, clusters, and optional exporters. They send OTLP to the Write Gateway.
 - **Write Gateway** is the vCluster-built ingestion and enforcement layer. It receives OTLP,
   authenticates each write with a `metrics-writer` access key, authorizes the requested
-  scope with the Platform API, strips caller-supplied platform labels, and stamps the
+  scope with the Platform API, removes caller-supplied platform labels, and adds the
   authenticated `vcluster_platform_*` labels.
 - **Query Proxy** exposes a Prometheus-compatible read API. It authenticates each read,
   authorizes the requested scope with a `metrics-reader` key or user session, rewrites
@@ -144,7 +148,7 @@ API. You must also configure the edge collectors that send metrics to the gatewa
 If you enable the [Argo CD integration](../../integrations/gitops-cicd/argocd/overview.mdx),
 Platform ships default `ArgoCDApplicationTemplate` resources for the metrics backend,
 Grafana, and edge collectors. You can use these templates to create the
-`ArgoCDApplication` resources that deploy them, instead of wiring them up by hand. Each
+`ArgoCDApplication` resources that deploy them, instead of creating them yourself. Each
 setup page below covers its own Argo CD template alongside the manual path.
 
 ## Security model
@@ -157,26 +161,28 @@ are the enforcement layer.
 - Metrics readers must authenticate with a `metrics-reader` key, a user access key, or
   a Grafana session passed through to Platform.
 - Platform authorizes both read and write requests with SelfSubjectAccessReview.
-- The Write Gateway owns the full `vcluster_platform_*` label namespace. Caller-supplied
-  labels with that prefix, or dotted variants that would sanitize to that prefix, are
-  removed before authenticated labels are added.
-- Allowed authorization results are cached for 30 seconds. During a Platform outage,
-  cached decisions expire and the system fails closed.
+- The Write Gateway owns the full `vcluster_platform_*` label namespace. It removes
+  caller-supplied labels with that prefix, or dotted variants that would sanitize to that
+  prefix, before it adds the authenticated labels.
+- The gateway caches each allowed authorization result for 30 seconds. During a Platform
+  outage, cached results expire, and then the gateway denies all reads and writes until
+  Platform is reachable again.
 
 ## Pluggable observability
 
 The bundled components are the default. Replace any of them as your environment requires:
 
-- **Metrics backend.** Swap the bundled Prometheus for any backend that ingests OTLP and
-  serves the Prometheus HTTP API. The gateway connects to the backend over TLS or mTLS.
-  Backends that require bearer token, basic, or API key authentication aren't supported yet.
+- **Metrics backend.** Replace the bundled Prometheus with any backend that ingests OTLP
+  and serves the Prometheus HTTP API. The gateway connects to the backend over TLS or mTLS.
+  Backends that require bearer token, basic, or API key authentication aren't supported.
 - **Edge collectors.** Run your own OpenTelemetry Collectors instead of the bundled
   template. See [Configure edge collectors](./configure-edge-collectors.mdx).
-- **Grafana.** The bundled Grafana is tightly coupled to the provided dashboards and
-  datasources, and to Platform SSO with access-key cookie forwarding for scoped queries.
-  Replacing it is possible but involved.
+- **Grafana.** The bundled Grafana depends on the provided dashboards and datasources and
+  on Platform SSO. A replacement Grafana must sign users in with Platform SSO and forward
+  each user's `loft_access_key` cookie to the Query Proxy. Otherwise, the Query Proxy can't
+  authorize their queries. The Platform UI views also expect the bundled dashboard UIDs.
 
-## Page guide
+## Fleet Observability tasks and related guides
 
 Set it up, as a platform admin:
 
@@ -207,12 +213,10 @@ Look up details and fix problems, as a platform admin:
 | Understand the platform label contract | [Labels reference](./labels-reference.mdx) |
 | Diagnose common failures | [Troubleshooting](./troubleshooting.mdx) |
 
-## Related monitoring guides
+Use something other than Fleet Observability:
 
-Fleet Observability is the recommended fleet metrics feature. The
-[fleet metrics architectures](../reference-architectures/fleet-metrics-architectures.mdx) page explains
-older operator-maintained examples for environments that can't use the gateway.
-
-For centralized workload log collection across your fleet, see
-[Central HostPath Mapper](../logging/central-hostpath-mapper.mdx). To understand the log
-types vCluster produces, see [vCluster Logging](/docs/vcluster/operate/logging).
+| Task | Page |
+|---|---|
+| Collect fleet metrics where Fleet Observability can't run | [Fleet metrics architectures](../reference-architectures/fleet-metrics-architectures.mdx) |
+| Collect workload logs from clusters on shared nodes | [Central HostPath Mapper](../logging/central-hostpath-mapper.mdx) |
+| Understand the log types vCluster produces | [vCluster logging](/docs/vcluster/operate/logging) |
