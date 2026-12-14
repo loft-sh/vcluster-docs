@@ -547,12 +547,17 @@ jobs:
   # any #product-releases message and fired on an alpha whose release summary
   # read "since v5.0.0-rc.1" (DEVOPS-2188). It runs apart from the sync job,
   # so a classify skip or a failed generator never drops the notice.
-  # DOC-2095 can reuse the first_minor_rc output for the readiness agent.
+  # The release-readiness job below reads its outputs.
   first-minor-rc:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      first_minor_rc: ${{ steps.decide.outputs.first_minor_rc }}
+      product: ${{ steps.decide.outputs.product }}
+      version: ${{ steps.decide.outputs.version }}
+      release_url: ${{ steps.decide.outputs.release_url }}
     steps:
       - name: Checkout release scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -581,3 +586,79 @@ jobs:
             Release: <${{ steps.decide.outputs.release_url }}|${{ steps.decide.outputs.version }}>
           run-link-position: none
           webhook-url: ${{ secrets.DOCS_BACKPORT_SLACK_WEBHOOK_URL }}
+
+  # On the first RC of a minor, the Docs Team's release readiness agent checks
+  # what still needs docs and posts its report to #docs (DOC-2095). Manual runs
+  # post too, so a writer can rerun a check for a past rc.1. Later RCs and
+  # patch RCs are covered by the on-demand check in Slack:
+  # `@vCluster Claude Bot docs readiness check for <release>`.
+  #
+  # Keyless sign-in to the Docs Team workspace (DOC-2093, ENGAI-527). The
+  # rule matches this workflow on refs/heads/main only, so a run from a PR
+  # branch cannot sign in. Two settings would break it: an `environment:`
+  # changes the token subject so the rule stops matching, and an
+  # ANTHROPIC_API_KEY outranks federation in the SDK.
+  #
+  # This repo is public, so its logs are too. ai-step runs with
+  # log-output false, and post-readiness-report.sh logs only what it posted.
+  release-readiness:
+    needs: first-minor-rc
+    if: needs.first-minor-rc.outputs.first_minor_rc == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    # The IDs live in repo variables. If they are unset, ai-step finds no
+    # credential and #docs gets the failure notice.
+    env:
+      ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.DOCS_READINESS_ANTHROPIC_FEDERATION_RULE_ID }}
+      ANTHROPIC_ORGANIZATION_ID: ${{ vars.DOCS_READINESS_ANTHROPIC_ORGANIZATION_ID }}
+      ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.DOCS_READINESS_ANTHROPIC_SERVICE_ACCOUNT_ID }}
+      ANTHROPIC_WORKSPACE_ID: ${{ vars.DOCS_READINESS_ANTHROPIC_WORKSPACE_ID }}
+    steps:
+      - name: Checkout release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: hack/release
+
+      - name: Keep a fresh identity token for the Docs Team workspace
+        id: token
+        continue-on-error: true
+        env:
+          TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
+        run: | # zizmor: ignore[github-env]
+          ONCE=true bash hack/release/anthropic-identity-token.sh
+          nohup bash hack/release/anthropic-identity-token.sh >"$RUNNER_TEMP/identity-token-refresh.log" 2>&1 &
+          echo "ANTHROPIC_IDENTITY_TOKEN_FILE=$TOKEN_FILE" >>"$GITHUB_ENV"
+
+      # The agent returns its Slack report wrapped in JSON, because ai-step
+      # accepts only JSON that matches output-schema. Tried on agent version 4
+      # against v5.0.0-rc.1: bare JSON, 3,253-character report.
+      - name: Ask the release readiness agent
+        id: agent
+        if: steps.token.outcome == 'success'
+        continue-on-error: true
+        uses: loft-sh/github-actions/.github/actions/ai-step@ai-step/v1 # zizmor: ignore[unpinned-uses] -- internal rolling action tag
+        with:
+          provider: anthropic
+          agent: docs-team-release-docs-readiness
+          vault-id: ${{ vars.DOCS_READINESS_VAULT_ID }}
+          session-timeout-seconds: "1800"
+          log-output: "false"
+          output-schema: '{"type":"object","required":["text"],"properties":{"text":{"type":"string","minLength":1}},"additionalProperties":false}'
+          prompt: |
+            Check docs readiness for ${{ needs.first-minor-rc.outputs.product }} ${{ needs.first-minor-rc.outputs.version }}: ${{ needs.first-minor-rc.outputs.release_url }} . Use the Linear Release record for ${{ needs.first-minor-rc.outputs.product }} ${{ needs.first-minor-rc.outputs.version }} if one exists. Format the report for Slack.
+
+            Your final message is read by a program, not a person. Return it as exactly one JSON object and nothing else: {"text": "<the complete Slack report>"}. The whole report goes in the text field as one JSON string: escape each newline as \n and each double quote as \". No code fence and no words before or after the JSON object.
+
+      - name: Post the report to #docs
+        if: ${{ !cancelled() }}
+        env:
+          CONCLUSION: ${{ steps.agent.outputs.conclusion }}
+          RESULT_FILE: ${{ steps.agent.outputs.result-file }}
+          PRODUCT: ${{ needs.first-minor-rc.outputs.product }}
+          VERSION: ${{ needs.first-minor-rc.outputs.version }}
+          WEBHOOK_URL: ${{ secrets.DOCS_READINESS_SLACK_WEBHOOK_URL }}
+        run: bash hack/release/post-readiness-report.sh

@@ -33,6 +33,31 @@ differ from the failed build. A green run that skips an alpha or stale release
 does not test the generator. The PR check covers the committed dependencies;
 the receiver still validates newly released API versions after bumping them.
 
+## Release readiness check (`handle-source-release.yml`)
+
+When vCluster or Platform cuts the first RC of a minor (`vX.Y.0-rc.1`), the
+`release-readiness` job runs the Docs Team's release readiness agent and posts
+its report to #docs. The `first-minor-rc` job decides when to run it, using
+`hack/release/first-minor-rc.sh`. Later RCs and patch RCs don't run it. For
+those, ask in Slack:
+`@vCluster Claude Bot docs readiness check for <release>`.
+
+The job signs in to the Docs Team workspace without a key. The sign-in rule
+matches this workflow on `main` only, so a run from a PR branch can't sign in.
+The sign-in IDs and the agent's vault ID are repo variables:
+`DOCS_READINESS_ANTHROPIC_FEDERATION_RULE_ID`,
+`DOCS_READINESS_ANTHROPIC_ORGANIZATION_ID`,
+`DOCS_READINESS_ANTHROPIC_SERVICE_ACCOUNT_ID`,
+`DOCS_READINESS_ANTHROPIC_WORKSPACE_ID`, and `DOCS_READINESS_VAULT_ID`. The
+#docs webhook is the `DOCS_READINESS_SLACK_WEBHOOK_URL` secret.
+
+To rerun the check for a past rc.1, start the workflow manually on `main`
+with that version. A manual run also reruns the sync job for that version.
+
+If the agent gives no report, #docs gets a short failure notice instead. The
+report never reaches the public run log: `ai-step` runs with `log-output`
+false, and `hack/release/post-readiness-report.sh` logs only what it posted.
+
 ## Check partials (`check-partials.yml`)
 
 `_partials/` holds generated content only, and hand-written reusable snippets
