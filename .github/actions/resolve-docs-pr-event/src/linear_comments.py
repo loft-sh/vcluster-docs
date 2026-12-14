@@ -64,6 +64,18 @@ def referenced_issue_ids(body, branch, teams):
     return result
 
 
+# Linear issue URLs end in a slug of the title: keep only the part up to the identifier.
+ISSUE_URL = re.compile(r"(https://linear\.app/[A-Za-z0-9-]+/issue/[A-Za-z][A-Za-z0-9]*-\d+)(?:/[^\s]*)?")
+
+
+def issue_link(url):
+    """Return the issue URL without the title slug, so a comment never repeats the title."""
+    match = ISSUE_URL.fullmatch(url or "")
+    if not match:
+        raise ValueError("unexpected Linear issue URL")
+    return match.group(1)
+
+
 def graphql(token, query, variables=None):
     payload = {"query": query}
     if variables is not None:
@@ -91,14 +103,15 @@ def process(event, github_token, linear_token, api_url="https://api.github.com",
             continue
         try:
             issue = linear(linear_token,
-                           "query IssueDetails($id: String!) { issue(id: $id) { title url } }",
+                           "query IssueLink($id: String!) { issue(id: $id) { url } }",
                            {"id": issue_id})["issue"]
-            if not isinstance(issue, dict) or not issue.get("title") or not issue.get("url"):
+            if not isinstance(issue, dict):
                 raise ValueError("issue details unavailable")
+            link = issue_link(issue.get("url"))
         except (KeyError, ValueError, OSError, urllib.error.URLError):
             print("::warning::Unable to fetch Linear issue " + issue_id, file=sys.stderr)
             continue
-        text = "[%s: %s](%s)" % (issue_id, issue["title"], issue["url"])
+        text = "Linear issue: [%s](%s)" % (issue_id, link)
         if create_comment:
             create_comment(repository, number, text)
         else:
