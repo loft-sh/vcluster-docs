@@ -1,0 +1,96 @@
+---
+title: Define Slurm service templates
+sidebar_label: Slurm templates
+sidebar_position: 2.5
+description: Prepare tenant access, Kubernetes capacity, shared storage, and accounting, then publish a reusable Slurm template for project users.
+---
+
+import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
+import PageVariables from '@site/src/components/PageVariables';
+
+<PageVariables TEMPLATE_OWNER="admin" SLURM_TEMPLATE="research-slurm" K8S_TEMPLATE="research-kubernetes" STORAGE_CLASS="shared-rwx" />
+
+As a platform admin, define the Slurm offering that project users can create in vCluster Platform. SlurmTemplate resources set the Kubernetes template, Slurm version, images, storage, login service, and accounting configuration.
+
+The platform seeds an example SlurmTemplate named `slurm` when its license prerequisites are met. Inspect that template before creating another. Customize the offering for your storage, network, and worker-node requirements.
+
+The platform UI supports Slurm templates and cluster creation. This guide uses the management API for a repeatable configuration. For the service's build order, see [Slurm as a service](/docs/slurm-as-a-service).
+
+## Before you begin
+
+- Use a platform installation and control plane cluster agent that support Slurm. Confirm API availability with the [resource check below](#check-api-availability).
+- Confirm build availability and license entitlements with vCluster Labs. Cluster creation requires Apps. Pool-backed node sets require Auto Nodes as well as a cluster configured with private nodes.
+- Prepare a Kubernetes cluster template with private nodes for pool-backed workers. Supply capacity for system and login pods before worker pools become available. Required template parameters need defaults unless the Slurm template supplies values.
+- Provide a storage class inside the created cluster that supports `ReadWriteMany`, registry access for the images and charts, and a reachable login endpoint.
+
+For external, resale, regulated, or otherwise untrusted tenants, use private nodes. A Slurm partition or node selector doesn't establish tenant isolation. See [Decide whether tenants share hardware](/docs/plan/choose-worker-node-model).
+
+Enable the tenant's Slurm and templates capabilities. Enable its SSH keys capability so project users can register their own keys. Follow [Slurm service access](../manage-tenants/create-and-configure-tenants.mdx#enable-slurm).
+
+### Check API availability
+
+Connect to the management API, then confirm it exposes `slurmclusters`, `slurmnodesets`, `slurmpartitions`, and `slurmtemplates`:
+
+```bash
+vcluster platform connect management
+kubectl api-resources --api-group=management.loft.sh
+```
+
+## Define the service template
+
+Prepare a [Kubernetes cluster template](./create-templates.mdx) first. The platform creates a new Kubernetes cluster for each Slurm cluster. It doesn't adopt an existing cluster with the same name.
+
+Save this example as `slurmtemplate.yaml`. Replace the template, platform admin owner, and storage class values with your inventory. The worker and login images include the platform's account integration.
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="slurmtemplate.yaml"
+  code={"apiVersion: management.loft.sh/v1\nkind: SlurmTemplate\nmetadata:\n  name: [[GLOBAL:SLURM_TEMPLATE]]\nspec:\n  displayName: Research Slurm\n  owner:\n    user: [[GLOBAL:TEMPLATE_OWNER]]\n  access:\n    - verbs: [get]\n      users: [\"*\"]\n  template:\n    slurmVersion: \"26.05\"\n    kubernetes:\n      # Existing provider-managed Kubernetes cluster template.\n      virtualClusterTemplateRef:\n        name: [[GLOBAL:K8S_TEMPLATE]]\n    images:\n      worker:\n        registry: ghcr.io\n        repository: loft-sh/slurm-worker\n      workerGPU:\n        registry: ghcr.io\n        repository: loft-sh/slurm-worker-gpu\n      login:\n        registry: ghcr.io\n        repository: loft-sh/slurm-login\n    login:\n      replicas: 1\n      service:\n        type: LoadBalancer\n    storage:\n      volumes:\n        # Shared between login and worker pods at /home.\n        - name: home\n          targets: [login, worker]\n          claim:\n            storageClassName: [[GLOBAL:STORAGE_CLASS]]\n            size: 50Gi\n            accessModes: [ReadWriteMany]\n    defaults:\n      slurmConf:\n        InactiveLimit: \"600\""}
+/>
+
+The Slurm version selects the chart and default image tags. This implementation accepts Slurm `26.05`. Storage, images, login configuration, and accounting belong to the template. Node sets and partitions are separate project resources. Use `defaults.slurmConf` and `defaults.partitions` for reusable defaults.
+
+### Decide storage and accounting before creating clusters
+
+The `home` volume mounts at `/home`. If omitted, the platform adds a `50Gi` claim with `ReadWriteMany` access for login and worker pods. Choose a suitable storage class. Additional volumes can use persistent claims or disposable per-pod ephemeral storage.
+
+Accounting is off by default. Decide whether clusters need it before creating them. An existing cluster can't switch accounting on or off, including a cluster created without accounting.
+
+To enable it in this offering, add the following under `spec.template`:
+
+```yaml
+# Deploy job accounting with a managed MariaDB database.
+accounting:
+  enabled: true
+  deploy:
+    version: "11.8"
+    storage:
+      size: 10Gi
+```
+
+The accepted MariaDB lines are `11.8` and `12.3`, with `11.8` as the default. Choose the database storage class for your environment. On an existing cluster with accounting enabled, the MariaDB version and storage class can't change. Its volume size can grow but can't shrink. Plan database backups separately from shared home storage.
+
+Changing the template can succeed even when an existing cluster can't apply the change. That cluster keeps its previous configuration and reports `TemplateResolved=False` with reason `ErrorApplyingChanges`. The same applies to incompatible storage changes. See [Update existing clusters](../../use-platform/slurm.mdx#operate-the-cluster).
+
+### Apply the template
+
+After choosing storage and accounting, apply the file:
+
+```bash
+kubectl apply -f slurmtemplate.yaml
+```
+
+## Give a project access
+
+Make both the SlurmTemplate and its referenced VirtualClusterTemplate visible to the tenant through the templates capability. Grant project users read access to both templates, then allow both in `spec.allowedTemplates`. See [Allow Slurm templates](../projects/allowed/templates.mdx#allow-slurm-templates).
+
+Default projects already allow all SlurmTemplate resources. Inspect the project's list and narrow it to the offerings you intend to expose. Add these entries where needed, preserving its other allowed templates:
+
+<InterpolatedCodeBlock
+  language="yaml"
+  code={"# Entries under Project.spec.allowedTemplates.\n- kind: SlurmTemplate\n  group: storage.loft.sh\n  name: [[GLOBAL:SLURM_TEMPLATE]]\n- kind: VirtualClusterTemplate\n  group: storage.loft.sh\n  name: [[GLOBAL:K8S_TEMPLATE]]"}
+/>
+
+## Verify the offering
+
+From an intended project user's session, confirm both templates are visible and allowed, then follow [Create a Slurm cluster](../../use-platform/slurm.mdx#create-a-cluster-and-capacity). Check readiness, SSH access, and a first job before making the offering available to users.

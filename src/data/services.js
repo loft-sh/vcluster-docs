@@ -32,6 +32,13 @@ const services = [
     description: 'Deliver NVIDIA Run:ai and NVIDIA Dynamo to tenants from tested, certified Stacks.',
   },
   {
+    to: '/slurm-as-a-service',
+    icon: 'memory',
+    title: 'Slurm as a service',
+    shortTitle: 'Slurm',
+    description: 'Offer managed Slurm clusters with login nodes, CPU or GPU capacity, and familiar job submission workflows.',
+  },
+  {
     to: '/internal-platforms-and-dev-clusters',
     icon: 'groups',
     title: 'Team and CI clusters as a service',
