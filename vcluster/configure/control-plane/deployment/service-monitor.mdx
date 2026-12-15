@@ -21,6 +21,7 @@ When enabled, vCluster exposes metrics over HTTPS at a `/metrics` endpoint.
   CLUSTER_NAMESPACE="vcluster-my-cluster"
   OPERATOR_SERVICE_ACCOUNT="kube-prometheus-stack-operator"
   PROMETHEUS_NAMESPACE="monitoring"
+  PROMETHEUS_RELEASE="kube-prometheus-stack"
 />
 
 ## Enable the service monitor
@@ -32,6 +33,22 @@ controlPlane:
 ```
 
 vCluster creates the `vc-<name>` ServiceMonitor itself, after it publishes the scrape credentials in the `vc-<name>-metrics` Secret. The Helm chart doesn't render it, so the ServiceMonitor doesn't exist right after install. It appears once the control plane is running.
+
+By default, kube-prometheus-stack's Prometheus selects only ServiceMonitors labeled with its own Helm release name. The ServiceMonitor carries the vCluster release label instead, so set the label to match:
+
+<InterpolatedCodeBlock
+  title="vcluster.yaml"
+  language="yaml"
+  code={
+'controlPlane:\n' +
+'  serviceMonitor:\n' +
+'    enabled: true\n' +
+'    labels:\n' +
+'      release: [[GLOBAL:PROMETHEUS_RELEASE]]'
+  }
+/>
+
+Alternatively, set `prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues: false` in the kube-prometheus-stack values, so Prometheus selects every ServiceMonitor.
 
 ## Allow vCluster to manage the ServiceMonitor
 
@@ -54,43 +71,7 @@ Grant only the component that reads the credentials access to that Secret. For t
 
 :::warning
 The `vc-<name>` Secret in the same namespace holds the administrator credentials. Don't grant access to every Secret in the namespace.
-
-RBAC permissions add up, so the Role below doesn't remove access the scraper already has. By default, the Prometheus Operator can read Secrets across the whole cluster, which includes `vc-<name>`. kube-prometheus-stack, for example, always adds that permission to the operator ClusterRole it creates.
 :::
-
-To remove that access, manage the operator's cluster-wide RBAC yourself and grant it Secret access only in the namespaces that need it. With kube-prometheus-stack, set `global.rbac.create: false`. The chart then doesn't create the ClusterRoles and ClusterRoleBindings for the operator, Prometheus, or the admission webhook, or the admission webhook's Role and RoleBinding. Before you apply that value, copy those resources from `helm get manifest <release>`, rename them, remove `secrets` from the operator ClusterRole, and apply them. Use new names, because Helm deletes the resources it created under the old names when you upgrade. The chart still creates the ServiceAccounts.
-
-The operator writes the generated Prometheus configuration as Secrets in the Prometheus namespace, so grant it full Secret access there:
-
-<InterpolatedCodeBlock
-  title="operator-secrets.yaml"
-  language="yaml"
-  code={
-'apiVersion: rbac.authorization.k8s.io/v1\n' +
-'kind: Role\n' +
-'metadata:\n' +
-'  name: operator-secrets\n' +
-'  namespace: [[GLOBAL:PROMETHEUS_NAMESPACE]]\n' +
-'rules:\n' +
-'  - apiGroups: [""]\n' +
-'    resources: ["secrets"]\n' +
-'    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]\n' +
-'---\n' +
-'apiVersion: rbac.authorization.k8s.io/v1\n' +
-'kind: RoleBinding\n' +
-'metadata:\n' +
-'  name: operator-secrets\n' +
-'  namespace: [[GLOBAL:PROMETHEUS_NAMESPACE]]\n' +
-'roleRef:\n' +
-'  apiGroup: rbac.authorization.k8s.io\n' +
-'  kind: Role\n' +
-'  name: operator-secrets\n' +
-'subjects:\n' +
-'  - kind: ServiceAccount\n' +
-'    name: [[GLOBAL:OPERATOR_SERVICE_ACCOUNT]]\n' +
-'    namespace: [[GLOBAL:PROMETHEUS_NAMESPACE]]'
-  }
-/>
 
 In the control plane namespace, grant read access to the metrics Secret only:
 
@@ -125,41 +106,105 @@ In the control plane namespace, grant read access to the metrics Secret only:
   }
 />
 
-The Prometheus Operator lists and watches Secrets, and `resourceNames` applies to `list` and `watch` only when the request selects that one name. Limit the operator to the Prometheus namespace and the control plane namespace, and select the metrics Secret by name. Set these operator arguments:
+A default Prometheus Operator can already read every Secret in the cluster, so scraping works without this Role. Create it anyway, because the operator needs it once you [restrict the scraper's Secret access](#restrict-the-scrapers-secret-access).
 
-<InterpolatedCodeBlock
-  language="text"
-  code={
-'--namespaces=[[GLOBAL:PROMETHEUS_NAMESPACE]],[[GLOBAL:CLUSTER_NAMESPACE]]\n' +
-'--secret-field-selector=metadata.name=vc-[[GLOBAL:CLUSTER_NAME]]-metrics'
-  }
-/>
+Grafana Alloy reads the Secret with a direct `get`, so it needs only `get` on `vc-<name>-metrics`, limited by `resourceNames`.
 
-With kube-prometheus-stack, set the matching Helm values instead:
+## Restrict the scraper's Secret access
 
-<InterpolatedCodeBlock
-  title="values.yaml"
-  language="yaml"
-  code={
-'global:\n' +
-'  rbac:\n' +
-'    create: false\n' +
-'prometheusOperator:\n' +
-'  namespaces:\n' +
-'    releaseNamespace: true\n' +
-'    additional:\n' +
-'      - [[GLOBAL:CLUSTER_NAMESPACE]]\n' +
-'  secretFieldSelector: "metadata.name=vc-[[GLOBAL:CLUSTER_NAME]]-metrics"'
-  }
-/>
+RBAC permissions add up, so the `metrics-secret-reader` Role doesn't remove access the scraper already has. By default, the Prometheus Operator can read Secrets across the whole cluster, which includes the `vc-<name>` administrator credentials. kube-prometheus-stack, for example, always adds that permission to the operator ClusterRole it creates.
 
-The field selector applies to every namespace the operator watches. So the operator doesn't notice when other Secrets it uses change, such as those in the Prometheus namespace. It still reads them, and a change takes effect at the next reconcile, for example when a ServiceMonitor changes or vCluster renews the metrics token. To apply a change right away, restart the Prometheus Operator.
+Restricting that access changes what the operator can do. Check these costs before you start:
 
-:::note One cluster per Prometheus Operator
-A field selector matches only one Secret name, so one Prometheus Operator can scrape only one cluster this way. To monitor several clusters, either run one Prometheus Operator per cluster, or drop the field selector and grant `list` and `watch` on Secrets in each control plane namespace. The second option also gives the operator read access to the `vc-<name>` administrator credentials.
+- **It watches two namespaces only.** The operator handles the Prometheus namespace and the control plane namespace, and stops watching ServiceMonitors, PodMonitors, and PrometheusRules in every other namespace. If your Prometheus Operator also monitors other workloads, that monitoring stops.
+- **It scrapes one cluster.** A field selector matches only one Secret name, so one Prometheus Operator can scrape only one cluster this way. To monitor several clusters without the field selector, grant `list` and `watch` on Secrets in each control plane namespace. That also gives the operator read access to the `vc-<name>` administrator credentials.
+- **Secret changes apply later.** The operator stops noticing changes to the other Secrets it uses, such as those in the Prometheus namespace. A change takes effect at the next reconcile, for example when a ServiceMonitor changes or vCluster renews the metrics token. To apply a change right away, restart the Prometheus Operator.
 
-Grafana Alloy doesn't have this limitation. It reads the Secret with a direct `get`, so it needs only `get` on `vc-<name>-metrics`, limited by `resourceNames`, and no field selector.
-:::
+To restrict the access:
+
+1. Grant the operator full Secret access in the Prometheus namespace, where it writes the generated Prometheus configuration:
+
+   <InterpolatedCodeBlock
+     title="operator-secrets.yaml"
+     language="yaml"
+     code={
+   'apiVersion: rbac.authorization.k8s.io/v1\n' +
+   'kind: Role\n' +
+   'metadata:\n' +
+   '  name: operator-secrets\n' +
+   '  namespace: [[GLOBAL:PROMETHEUS_NAMESPACE]]\n' +
+   'rules:\n' +
+   '  - apiGroups: [""]\n' +
+   '    resources: ["secrets"]\n' +
+   '    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]\n' +
+   '---\n' +
+   'apiVersion: rbac.authorization.k8s.io/v1\n' +
+   'kind: RoleBinding\n' +
+   'metadata:\n' +
+   '  name: operator-secrets\n' +
+   '  namespace: [[GLOBAL:PROMETHEUS_NAMESPACE]]\n' +
+   'roleRef:\n' +
+   '  apiGroup: rbac.authorization.k8s.io\n' +
+   '  kind: Role\n' +
+   '  name: operator-secrets\n' +
+   'subjects:\n' +
+   '  - kind: ServiceAccount\n' +
+   '    name: [[GLOBAL:OPERATOR_SERVICE_ACCOUNT]]\n' +
+   '    namespace: [[GLOBAL:PROMETHEUS_NAMESPACE]]'
+     }
+   />
+
+2. Create your own copy of the chart's cluster-wide RBAC. With kube-prometheus-stack, `global.rbac.create: false` in the next step stops the chart from creating this RBAC. That covers the ClusterRoles and ClusterRoleBindings for the operator, Prometheus, and the admission webhook, and the admission webhook's Role and RoleBinding. The chart still creates the ServiceAccounts.
+
+   Get the operator and Prometheus resources from `helm get manifest <release>`. Get the admission webhook's from `helm get hooks <release>`, because the chart installs them as Helm hooks. On a new install, render both with `helm template`. In each copy:
+
+   - Rename the resource, and point each binding's `roleRef` at the new name. Helm deletes the resources it created under the old names when you upgrade.
+   - Remove the `helm.sh/hook` and `helm.sh/hook-delete-policy` annotations.
+   - Remove `secrets` from the operator ClusterRole.
+
+   Apply the copies before you upgrade the chart.
+
+3. Limit the operator to the Prometheus namespace and the control plane namespace, and select the metrics Secret by name. The operator lists and watches Secrets, and `resourceNames` applies to `list` and `watch` only when the request selects that one name. Set these operator arguments:
+
+   <InterpolatedCodeBlock
+     language="text"
+     code={
+   '--namespaces=[[GLOBAL:PROMETHEUS_NAMESPACE]],[[GLOBAL:CLUSTER_NAMESPACE]]\n' +
+   '--secret-field-selector=metadata.name=vc-[[GLOBAL:CLUSTER_NAME]]-metrics'
+     }
+   />
+
+   With kube-prometheus-stack, set the matching Helm values instead, including `global.rbac.create: false`, and upgrade the chart:
+
+   <InterpolatedCodeBlock
+     title="values.yaml"
+     language="yaml"
+     code={
+   'global:\n' +
+   '  rbac:\n' +
+   '    create: false\n' +
+   'prometheusOperator:\n' +
+   '  namespaces:\n' +
+   '    releaseNamespace: true\n' +
+   '    additional:\n' +
+   '      - [[GLOBAL:CLUSTER_NAMESPACE]]\n' +
+   '  secretFieldSelector: "metadata.name=vc-[[GLOBAL:CLUSTER_NAME]]-metrics"'
+     }
+   />
+
+4. Check that the operator can read the metrics Secret but not the administrator credentials:
+
+   <InterpolatedCodeBlock
+     language="bash"
+     code={
+   'kubectl auth can-i get secrets/vc-[[GLOBAL:CLUSTER_NAME]]-metrics -n [[GLOBAL:CLUSTER_NAMESPACE]] \\\n' +
+   '  --as=system:serviceaccount:[[GLOBAL:PROMETHEUS_NAMESPACE]]:[[GLOBAL:OPERATOR_SERVICE_ACCOUNT]]\n' +
+   'kubectl auth can-i get secrets/vc-[[GLOBAL:CLUSTER_NAME]] -n [[GLOBAL:CLUSTER_NAMESPACE]] \\\n' +
+   '  --as=system:serviceaccount:[[GLOBAL:PROMETHEUS_NAMESPACE]]:[[GLOBAL:OPERATOR_SERVICE_ACCOUNT]]'
+     }
+   />
+
+   The first command returns `yes` and the second returns `no`. Then [verify scraping](#verify-scraping).
 
 ## Verify scraping
 
@@ -170,13 +215,13 @@ Check that vCluster published the metrics Secret and created the ServiceMonitor:
   code={'kubectl get secret/vc-[[GLOBAL:CLUSTER_NAME]]-metrics servicemonitor/vc-[[GLOBAL:CLUSTER_NAME]] -n [[GLOBAL:CLUSTER_NAMESPACE]]'}
 />
 
-Then open the Prometheus targets page and check that the `serviceMonitor/<namespace>/vc-<name>/0` targets show as `UP`.
+Then open the Prometheus targets page and check that every `serviceMonitor/<namespace>/vc-<name>/<n>` target shows as `UP`. The ServiceMonitor has one endpoint per control plane component, so expect three to five targets.
 
 If the check fails:
 
 - **The Secret is missing.** The control plane isn't running yet, or `controlPlane.serviceMonitor.enabled` isn't set.
 - **The Secret exists but the ServiceMonitor doesn't.** vCluster can't manage ServiceMonitors. Add the rule in [Allow vCluster to manage the ServiceMonitor](#allow-vcluster-to-manage-the-servicemonitor).
-- **Both exist but no targets appear, or they aren't `UP`.** The Prometheus Operator can't read the metrics Secret, or doesn't watch the control plane namespace. Check the Role, RoleBinding, and operator arguments in [Grant the scraper access to the metrics Secret](#grant-the-scraper-access-to-the-metrics-secret).
+- **Both exist but no targets appear, or they aren't `UP`.** First check that Prometheus selects the ServiceMonitor, using the `release` label in [Enable the service monitor](#enable-the-service-monitor). Otherwise, the Prometheus Operator can't read the metrics Secret, or doesn't watch the control plane namespace. Check the Role and RoleBinding in [Grant the scraper access to the metrics Secret](#grant-the-scraper-access-to-the-metrics-secret), and the operator arguments in [Restrict the scraper's Secret access](#restrict-the-scrapers-secret-access).
 
 ## Upgrade to v0.39
 
@@ -184,11 +229,11 @@ Before v0.39, vCluster scraped with the administrator client certificate from `v
 
 To switch to the metrics Secret:
 
-1. Grant the scraper access to `vc-<name>-metrics`, as shown in [Grant the scraper access to the metrics Secret](#grant-the-scraper-access-to-the-metrics-secret). Don't set `global.rbac.create: false` or otherwise remove the scraper's cluster-wide Secret access yet, because the current version still scrapes with `vc-<name>`.
+1. Apply the `metrics-secret-reader` Role and RoleBinding from [Grant the scraper access to the metrics Secret](#grant-the-scraper-access-to-the-metrics-secret). Don't restrict the scraper's Secret access yet, because the current version still scrapes with `vc-<name>`.
 2. If you set `rbac.role.overwriteRules` or set `rbac.role.enabled` to `false`, add the `servicemonitors` rule, as shown in [Allow vCluster to manage the ServiceMonitor](#allow-vcluster-to-manage-the-servicemonitor).
 3. Upgrade the cluster.
-4. Confirm that Prometheus scrapes the control plane targets.
-5. Remove the scraper's access to `vc-<name>`. If it reads Secrets across the whole cluster, manage its cluster-wide RBAC yourself, as described in [Grant the scraper access to the metrics Secret](#grant-the-scraper-access-to-the-metrics-secret).
+4. [Verify scraping](#verify-scraping).
+5. Remove the scraper's access to `vc-<name>`, as described in [Restrict the scraper's Secret access](#restrict-the-scrapers-secret-access).
 
 ## Set the scrape interval
 
@@ -203,7 +248,7 @@ controlPlane:
 
 ## Disable the service monitor
 
-When you set `controlPlane.serviceMonitor.enabled` to `false`, vCluster revokes the metrics token and deletes the `vc-<name>-metrics` Secret and the `vc-<name>` ServiceMonitor. Then delete the `metrics-secret-reader` Role and RoleBinding, and remove the control plane namespace and field selector from the Prometheus Operator arguments.
+When you set `controlPlane.serviceMonitor.enabled` to `false`, vCluster revokes the metrics token and deletes the `vc-<name>-metrics` Secret and the `vc-<name>` ServiceMonitor. Then delete the `metrics-secret-reader` Role and RoleBinding. If you restricted the scraper's Secret access, also remove the control plane namespace and field selector from the Prometheus Operator arguments.
 
 ## Config reference
 
