@@ -22,8 +22,9 @@ Then a cluster claims space from that volume, and a bare metal instance mounts i
 Platform admins create connectors, profiles, accounts, and volumes.
 Project users attach volumes to their clusters and create claims.
 
+This guide says *VAST tenant* for the tenant on VAST, and *tenant* for the platform tenant.
 For how the integration works and what it isolates, see [VAST with vCluster Platform](../../integrations/storage/vast.mdx).
-A VAST mount needs no credential, so the storage network is the only boundary between tenants on the data path.
+A VAST mount doesn't require a credential, so the storage network is the only boundary between tenants on the data path.
 Read [Isolation limits in this release](../../integrations/storage/vast.mdx#isolation-limits-in-this-release) before you give VAST storage to tenants that don't trust each other.
 
 Run every `kubectl` command in this guide as a platform admin, against the platform's management API, unless a step says otherwise.
@@ -53,7 +54,8 @@ They assume the default project namespace, which is the project name with a `p-`
 ## 1. Connect the VAST cluster
 
 Create a storage connector.
-It holds the VAST management endpoint, the super admin credential, which the platform keeps to itself, and the address range for tenant VIP pools.
+It holds the VAST management endpoint, the super admin credential, and the address range for tenant virtual IP (VIP) pools.
+The super admin credential stays in the platform and never reaches a tenant's cluster or instance.
 
 <InterpolatedCodeBlock
   language="yaml"
@@ -91,9 +93,9 @@ kubectl apply -f vast-connector.yaml
 ```
 
 Each new tenant gets a VIP pool from the range.
-By default a pool gets four addresses for each active CNode on the VAST cluster, and at least two.
-To set a different size, set `vipsPerPool`.
-A change to `vipsPerPool` applies to pools created after it, and existing pools keep their addresses.
+By default, a pool gets four addresses for each active CNode on the VAST cluster, with a minimum of two.
+To give every new pool a fixed number of addresses instead, set `vipsPerPool`.
+A change to `vipsPerPool` applies to pools created after the change. Existing pools keep their addresses.
 Size the range for every tenant you expect, because a tenant whose pool doesn't fit is refused.
 
 You can't change the provider after you create the connector.
@@ -108,12 +110,12 @@ Check that the platform can log in to VAST:
 />
 
 The command prints `True` once the platform reaches VAST and logs in.
-When it prints `False`, the condition's reason is `Unreachable` when VAST didn't answer, or `Refused` when VAST rejected the login.
+If it prints `False`, the condition's reason is `Unreachable` if VAST didn't answer, or `Refused` if VAST rejected the login.
 
 Once a storage account uses the connector, its `VIPCapacity` condition reports how much of the range is left.
-It turns `False` with the reason `VIPRangeExhausted` when no more tenant pools fit.
+It returns `False` with the reason `VIPRangeExhausted` when no more tenant pools fit.
 
-The platform UI can't create VAST connectors in this release, but it shows them once they exist.
+In this release, create VAST connectors with `kubectl`, as shown earlier in this step. The platform UI can't create them, but it shows them once they exist.
 Go to <NavStep>Secrets & Credentials > Connectors</NavStep>, and click the <Label>Storage Providers</Label> tab if it's shown.
 A VAST connector is listed with the VAST label, and its page shows its storage profiles and the capacity its tenants reserve.
 
@@ -138,7 +140,7 @@ New attaches and new instances that ask for storage on the connector are refused
 ## 3. Define a storage profile
 
 A profile is a class of storage on one connector.
-It contains VAST's own settings, written as the bodies of VAST management API calls, which the platform sends as they are.
+It contains VAST's own settings, written as the bodies of VAST management API calls. The platform sends these settings to VAST unmodified.
 The `vast` section is required, even when it's empty, but every document in it is optional.
 Create VAST profiles through the API, because the platform UI can't create them in this release.
 
@@ -173,7 +175,7 @@ Create VAST profiles through the API, because the platform UI can't create them 
 kubectl apply -f vast-profile.yaml
 ```
 
-The `vast` section holds these documents.
+The `vast` section can contain these documents.
 The platform fills in names, IDs, paths, sizes, addresses, and credentials, and refuses a document that sets them, either when you write it or when it applies it, in the `Synced` condition.
 
 | Document | What it shapes on VAST |
@@ -187,7 +189,7 @@ The platform fills in names, IDs, paths, sizes, addresses, and credentials, and 
 
 Keep these rules in mind when you write a profile:
 
-- **VAST tenant settings come from the first volume.** The platform creates a tenant's storage account and VAST tenant with its first volume on the connector. It copies that volume's profile settings into the account, so a later profile change doesn't reach existing accounts.
+- **VAST tenant settings come from the first volume.** The platform creates a tenant's storage account and VAST tenant with its first volume on the connector. It copies that volume's profile settings into the account, so a later profile change doesn't update existing accounts.
 - **Volumes keep their settings.** A change to a profile applies to volumes you create after it.
 - **Encryption groups belong on the account.** The platform refuses a profile that names an `encryption_group`, because every tenant on the profile would share it. See [Give one tenant different VAST tenant settings](#give-one-tenant-different-vast-tenant-settings).
 
@@ -222,9 +224,11 @@ To give one tenant settings that differ from the profile, such as a lower QoS li
 kubectl apply -f vast-account.yaml
 ```
 
-A name that starts with the tenant's name and `--` is refused, because that name space belongs to the tenant.
+The platform API refuses a storage account whose name starts with the tenant's name and two dashes, such as `acme--vast-prod`.
+Names with that prefix are reserved for objects the tenant owns, and the platform uses that form for the accounts it creates itself.
+Use a single dash, as in the example.
 A tenant has one storage account per connector.
-VAST takes an encryption group only when it creates a tenant, and the platform refuses a group that another tenant is already in.
+VAST assigns a tenant's encryption group only when it creates the VAST tenant, so set the group on the account before the tenant's first volume. The platform refuses a group that another tenant already uses.
 
 ## 4. Create a volume for the tenant
 
@@ -266,7 +270,7 @@ The command prints one of these phases:
 
 | Phase | What it means | What to do |
 | --- | --- | --- |
-| `Pending` | The platform is creating the VAST tenant, its VIP pool and managers, and the view. | Wait. A volume that stays `Pending` says why in `status.reason`. |
+| `Pending` | The platform is creating the VAST tenant, its VIP pool and managers, and the view. | Wait. Some reasons wait for a step you take, such as assigning the volume to a tenant. If the volume stays `Pending`, read `status.reason` and see [A volume isn't `Available`](./troubleshoot-storage.mdx#a-volume-isnt-available). |
 | `Available` | The view is ready. | Attach the volume to a cluster or mount it on an instance. |
 | `Failed` | Creation stopped. `status.reason` and `status.message` name the cause. | Fix the cause. See [A volume isn't `Available`](./troubleshoot-storage.mdx#a-volume-isnt-available). |
 
@@ -281,11 +285,11 @@ A project user with access to the cluster can do this step.
 
 Name the volume in the cluster's `vcluster.com/storage-volumes` annotation.
 Attaching is API only in this release.
-If any of the following is true for a volume you add, the `kubectl annotate` command fails with an error, and nothing changes on the cluster:
+The `kubectl annotate` command fails with an error, and changes nothing on the cluster, if a volume you add:
 
-- It isn't `Available`, such as one that's still `Pending`.
-- It's on a different storage system than the cluster's other volumes.
-- It's on a connector the tenant may no longer use.
+- Isn't `Available`, such as one that's still `Pending`.
+- Is on a different storage system than the cluster's other volumes.
+- Is on a connector the tenant may no longer use.
 
 It also fails on an externally managed cluster.
 
@@ -296,9 +300,9 @@ It also fails on an externally managed cluster.
 />
 
 The value is an ordered, comma-separated list of volume names, such as `acme-datasets,acme-scratch`.
-Write the whole list each time.
+Include the whole list each time, because the new value replaces the previous one.
 The first volume in the list gives the cluster its default StorageClass.
-If it can't attach, the first volume that does gives it.
+If the first volume can't attach, the first volume that does gives it.
 Set the annotation on the cluster itself.
 A cluster template can't set it, because the API refuses the annotation in a template.
 
@@ -318,8 +322,8 @@ Each attached volume lists the cluster in its `status.usedBy`, with the StorageC
 When it prints `False`, the condition's reason says why.
 See [Cluster storage doesn't attach](./troubleshoot-storage.mdx#cluster-storage-doesnt-attach).
 
-When the attach gives the cluster a default StorageClass, it removes the default mark from the cluster's own `local-path` class.
-The mark returns once no attached volume gives the cluster a default class.
+When the attach gives the cluster a default StorageClass, the platform removes the `storageclass.kubernetes.io/is-default-class` annotation from the cluster's own `local-path` StorageClass.
+The platform adds the annotation back once no attached volume gives the cluster a default class.
 
 ### Claim storage inside the cluster
 
@@ -358,7 +362,8 @@ kubectl get pvc
 
 The claim shows `Bound` once vast-csi creates it.
 The claim becomes a directory under the volume's view, with a view and a quota of the claim's size.
-Other claims draw from the same volume, each with a quota of its own, and the volume's quota bounds them all.
+Other claims draw from the same volume, each with a quota of its own.
+Claim quotas can add up to more than the volume's size, but the volume's quota caps the data they hold in total.
 Deleting the claim deletes its directory and the data in it.
 Claims can grow, because each volume's StorageClass allows expansion.
 
@@ -386,7 +391,7 @@ Name each volume and its mount path in the `vcluster.com/storage-mounts` propert
 kubectl apply -f vast-instance.yaml
 ```
 
-Each volume mounts its whole view at its path over NFS, not a directory within it as a cluster claim does.
+Each volume mounts its entire view at its path over NFS, not a directory within it as a cluster claim does.
 The instance installs an NFS client if it has none, then mounts from one of the tenant's VIPs.
 Instances start at different VIPs, so a tenant's instances spread over its pool, and each moves on to the next VIP when one doesn't answer.
 The mount returns after a reboot, from the VIP that served the first mount.
