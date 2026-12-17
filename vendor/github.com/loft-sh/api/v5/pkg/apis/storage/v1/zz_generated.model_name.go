@@ -91,6 +91,11 @@ func (in AllowedClusterAccountTemplate) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in AllowedMachine) OpenAPIModelName() string {
+	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.AllowedMachine"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in AllowedNetworkEnvironment) OpenAPIModelName() string {
 	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.AllowedNetworkEnvironment"
 }
@@ -333,6 +338,21 @@ func (in CPUResource) OpenAPIModelName() string {
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in Chart) OpenAPIModelName() string {
 	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.Chart"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in ChartAuth) OpenAPIModelName() string {
+	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.ChartAuth"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in ChartAuthAWS) OpenAPIModelName() string {
+	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.ChartAuthAWS"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in ChartAuthBasic) OpenAPIModelName() string {
+	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.ChartAuthBasic"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
@@ -638,6 +658,11 @@ func (in Metal3ProviderDeployment) OpenAPIModelName() string {
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in MultusDeployment) OpenAPIModelName() string {
 	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.MultusDeployment"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in NICoEndpoints) OpenAPIModelName() string {
+	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.NICoEndpoints"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
@@ -1073,6 +1098,11 @@ func (in SSOIdentity) OpenAPIModelName() string {
 // OpenAPIModelName returns the OpenAPI model name for this type.
 func (in SecretRef) OpenAPIModelName() string {
 	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.SecretRef"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
+func (in ServiceEndpoint) OpenAPIModelName() string {
+	return "com.github.loft-sh.api.v5.pkg.apis.storage.v1.ServiceEndpoint"
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.

@@ -2256,7 +2256,8 @@ type ConnectorArgoCDAkuitySpec struct {
 }
 
 type ConnectorArgoCDSelfHostedSpec struct {
-	ConnectorArgoCDServer `json:",inline"`
+	ConnectorArgoCDServer    `json:",inline"`
+	VirtualClusterNamingMode string `json:"virtualClusterNamingMode,omitempty"`
 }
 
 type ConnectorArgoCDServer struct {

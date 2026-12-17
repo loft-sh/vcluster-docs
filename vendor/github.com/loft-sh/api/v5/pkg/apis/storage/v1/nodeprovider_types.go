@@ -145,9 +145,14 @@ type NodeProviderClusterAPI struct {
 // Tenant workloads use an org named after their Tenant; the platform owns the
 // tenant-org namespace of this NICo instance.
 type NodeProviderNICo struct {
-	// Endpoint is the base URL (scheme + host + optional port) of the NICo REST
-	// API. The /v2/org/{org}/nico path is appended by the client.
-	Endpoint string `json:"endpoint"`
+	// Deprecated: use endpoints.api.url. Read only while endpoints is unset.
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
+
+	// Endpoints are the NICo services this provider talks to. Set this or the deprecated endpoint,
+	// not both.
+	// +optional
+	Endpoints *NICoEndpoints `json:"endpoints,omitempty"`
 
 	// Org is the NICo organization used for provider-scoped API calls (the
 	// /v2/org/{org}/nico path) and stamped as the provider token's organization
@@ -175,8 +180,7 @@ type NodeProviderNICo struct {
 	// +optional
 	Identity *NICoIdentity `json:"identity,omitempty"`
 
-	// InsecureSkipTLSVerify disables TLS certificate verification against the
-	// NICo endpoint. Intended for development and test only.
+	// Deprecated: use endpoints.api.insecureSkipTLSVerify. Read only while endpoints is unset.
 	// +optional
 	InsecureSkipTLSVerify bool `json:"insecureSkipTLSVerify,omitempty"`
 
@@ -185,6 +189,24 @@ type NodeProviderNICo struct {
 	// +optional
 	// +kubebuilder:validation:Enum=fnn;flat
 	NetworkMode NICoNetworkMode `json:"networkMode,omitempty"`
+}
+
+// NICoEndpoints are the NICo services a provider talks to.
+type NICoEndpoints struct {
+	// API is the NICo REST API. The /v2/org/{org}/nico path is appended by the client, and its URL
+	// is also the audience of the tokens the platform signs for it, which NICo matches exactly.
+	API ServiceEndpoint `json:"api"`
+}
+
+// ServiceEndpoint is how the platform reaches one HTTP service.
+type ServiceEndpoint struct {
+	// URL is the base URL of the service: a scheme, a host and an optional port.
+	URL string `json:"url"`
+
+	// InsecureSkipTLSVerify disables verification of the service's server certificate. Intended
+	// for development and test only.
+	// +optional
+	InsecureSkipTLSVerify bool `json:"insecureSkipTLSVerify,omitempty"`
 }
 
 // NICoNetworkMode selects the NICo network virtualization a site provisions.
