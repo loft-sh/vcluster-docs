@@ -11,8 +11,7 @@ import TabItem from "@theme/TabItem";
 This walks through the default, out-of-the-box path. It deploys the bundled Prometheus
 backend and edge collectors with Argo CD to one cluster, using YAML and `kubectl`
 throughout. Each step links to a reference page with the full parameter list and the
-Platform UI walkthrough. See those pages for alternatives, such as bringing your own
-backend or targeting a control plane cluster.
+Platform UI walkthrough. See those pages for alternatives, such as using an existing backend or targeting a control plane cluster.
 
 ## Prerequisites
 
@@ -20,11 +19,16 @@ backend or targeting a control plane cluster.
   cluster where Platform is installed and the cluster you collect from, each
   referencing an Argo CD connector. See
   [Connect to Argo CD](../../integrations/gitops-cicd/argocd/connect-argocd.mdx).
-- `kubectl` access to a project namespace. Platform creates a namespace named
-  `p-<project-name>` for each project, so the default project's namespace is `p-default`.
-  Installations with a customized project namespace prefix, including installations
-  upgraded from older versions, can use a different namespace.
-- A cluster to collect metrics from.
+- `kubectl` access to the control plane cluster where Platform is installed, with rights
+  to create resources in the `vcluster-platform` namespace and in a project namespace.
+  Steps 1, 2, 4, 5, and 6 run there.
+- `kubectl` access to the cluster you collect from, to check its credentials in step 3.
+- A cluster to collect metrics from. If it runs on shared nodes on the same control plane
+  cluster as Platform, step 3 turns on embedded CoreDNS, which needs a license that
+  includes it.
+
+The examples use the `default` project, whose namespace is `p-default`. To use another
+project, replace `p-default` and `PROJECT=default` throughout.
 
 ## 1. Deploy the metrics backend
 
@@ -36,31 +40,38 @@ apiVersion: management.loft.sh/v1
 kind: ArgoCDApplication
 metadata:
   name: fleet-metrics-backend
-  namespace: p-my-project          # replace with your project namespace
+  namespace: p-default             # your project namespace
 spec:
   displayName: "Fleet metrics backend"
   destination:
     cluster:
-      name: loft-cluster           # the reserved name for Platform's local cluster; don't change this
+      name: loft-cluster           # the cluster Platform runs on, named loft-cluster by default
   templateRef:
     name: fleet-observability-prometheus
   parameters:
     destinationNamespace: vcluster-platform
     prometheusStorageSize: 20Gi
-    project: default
+    project: default               # Argo CD AppProject, not the Platform project
 ```
 
 ```bash
 kubectl apply -f fleet-metrics-backend.yaml
 ```
 
-Confirm the application landed in your project's namespace:
+Check that Argo CD synced the application and that it's healthy:
 
 ```bash
-kubectl get argocdapplications -n p-default
+kubectl get argocdapplications -n p-default \
+  -o custom-columns=NAME:.metadata.name,SYNC:.status.application.sync.status,HEALTH:.status.application.health.status
 ```
 
-Substitute your project's namespace if you're not using the default project.
+`SYNC` shows `Synced` and `HEALTH` shows `Healthy` when the backend is up. `HEALTH` shows
+`Progressing` while the Prometheus pod starts, which can take a few minutes. Run the
+command again until it turns `Healthy`. A plain `kubectl get argocdapplications` shows
+only names and ages.
+
+The template doesn't set resource requests or limits by default, so the Prometheus pod is the
+first to be evicted under node pressure. This is acceptable for a trial. For production, set the template's `resources` parameter and size `prometheusStorageSize` for your fleet.
 
 For other backends, the Platform UI, and the full parameter list, see
 [Deploy the metrics backend with Argo CD](./install-observability-gateway.mdx#deploy-the-metrics-backend-with-argo-cd).
@@ -107,8 +118,10 @@ For connector keys, TLS options, and the Platform UI, see
 
 ## 3. Turn on the observability integration
 
-Turn on the observability integration in the cluster's `vcluster.yaml`, referencing
-the connector from step 2:
+Add the observability integration to the cluster's existing `vcluster.yaml`, referencing the
+connector from step 2. Leave the file's other settings unchanged. The Argo CD integration
+from the prerequisites is also under `integrations`, so add `observability` next to it
+rather than adding a second `integrations` key:
 
 ```yaml title="vcluster.yaml"
 integrations:
@@ -118,29 +131,34 @@ integrations:
 ```
 
 Platform then issues a `metrics-writer` access key scoped to the cluster, and the
-cluster writes it into a `metrics-writer` Secret in its `observability` namespace,
-together with the gateway endpoint and the CA that issued the gateway's serving
-certificate. You don't create the key or the Secret yourself. The cluster refreshes
-the Secret automatically, replacing a deleted key. Collectors reload a rotated token after the
-kubelet refreshes the mounted Secret, without a restart. See [Rotation](./configure-metrics-access.mdx#rotation)
-for timing and the gap in metrics after deleting a key.
+cluster writes it into a `metrics-writer` Secret in its `observability` namespace. You
+don't create the key or the Secret yourself.
 
-The endpoint Platform hands out depends on where the cluster runs:
+The endpoint Platform provides depends on where the cluster runs:
 
 <Tabs
   defaultValue="same"
   values={[
-    { label: "Same cluster as Platform", value: "same" },
-    { label: "A different cluster", value: "different" },
+    { label: "Shared nodes on Platform's cluster", value: "same" },
+    { label: "Private nodes or another cluster", value: "different" },
   ]}
 >
 <TabItem value="same">
 
 If the cluster uses shared nodes on the control plane cluster that runs Platform,
-Platform hands out the gateway's in-cluster Service name. Map that Service into the tenant
-cluster's DNS so the collectors can resolve it. Add this to the same `vcluster.yaml`:
+Platform provides the gateway's in-cluster Service name. Map that Service into the
+cluster's DNS so the collectors can resolve it. `resolveDNS` requires embedded CoreDNS,
+which needs a license that includes it.
+
+Add the DNS settings to the same `vcluster.yaml`. With the observability integration, the
+combined file looks like this:
 
 ```yaml title="vcluster.yaml"
+integrations:
+  # ...other integrations you already set, such as argoCD...
+  observability:
+    enabled: true
+    connector: fleet-observability
 controlPlane:
   coredns:
     enabled: true
@@ -161,11 +179,11 @@ to apply `vcluster.yaml` changes and the full option reference.
 If the cluster runs on a different cluster than Platform, or runs its workloads on
 private nodes, it can't reach the gateway's in-cluster Service. Expose the gateway with a
 `LoadBalancer` Service instead. Add `serviceType: LoadBalancer` to the connector Secret from
-step 2 and reapply it. Platform then hands out the load balancer address once the cloud
+step 2 and reapply it. Platform then provides the load balancer address once the cloud
 provider assigns it, and adds it to the gateway's serving certificate.
 
 Until you do, Platform refuses to issue a key for the cluster, because the
-collectors couldn't reach the endpoint it would hand out.
+collectors couldn't reach the endpoint it would provide.
 
 See [Expose the gateway with a LoadBalancer](./gateway-networking-tls.mdx#expose-the-gateway-with-a-loadbalancer)
 for certificate and Service annotation details.
@@ -173,21 +191,34 @@ for certificate and Service annotation details.
 </TabItem>
 </Tabs>
 
+After you apply the `vcluster.yaml` change, check that the credential arrived. Run this
+against the cluster, not the control plane cluster:
+
+```bash
+kubectl get secret metrics-writer -n observability
+```
+
+The Secret holds the `endpoint`, `token`, and `ca.crt` keys. If it doesn't appear within a
+few minutes, see
+[A cluster gets no metrics-writer credential](./troubleshooting.mdx#a-cluster-gets-no-metrics-writer-credential).
+
 For control plane cluster keys, reader keys, and rotation, see
 [Configure metrics access](./configure-metrics-access.mdx).
 
 ## 4. Deploy edge collectors
 
+Run this step against the control plane cluster. The `ArgoCDApplication` goes in your
+project namespace there, and Argo CD deploys the collectors into your cluster.
+
 Deploy the collector to your cluster. The collectors read the endpoint, token, and
-CA from the `metrics-writer` Secret from step 3, so the application only names the
-destination:
+CA from the `metrics-writer` Secret from step 3, so the application only specifies the destination:
 
 ```yaml title="fleet-edge-collectors.yaml"
 apiVersion: management.loft.sh/v1
 kind: ArgoCDApplication
 metadata:
   name: fleet-edge-collectors-my-vcluster   # include the cluster name for uniqueness
-  namespace: p-my-project          # replace with your project namespace
+  namespace: p-default             # your project namespace
 spec:
   displayName: "Fleet edge collectors"
   destination:
@@ -198,7 +229,7 @@ spec:
     name: cluster-collector
   parameters:
     destinationNamespace: observability
-    project: default
+    project: default               # Argo CD AppProject, not the Platform project
 ```
 
 ```bash
@@ -221,11 +252,14 @@ of racing it:
 GATEWAY_POD=$(kubectl get pod -n vcluster-platform -l app.kubernetes.io/name=gateway,app.kubernetes.io/instance=fleet-observability -o jsonpath='{.items[0].metadata.name}')
 kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8889:8889 &
 PF_PID=$!
-curl --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8889/metrics
+curl -s --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8889/metrics \
+  | grep 'vcluster_observability_gateway_writegateway_auth_decisions_total'
 kill $PF_PID
 ```
 
-Gateway metrics only confirm a write request arrived, not that it reached the backend.
+Run it twice, a minute apart. The series with `outcome="allowed"` grows as the gateway accepts the collectors' writes. A growing `outcome` other than `allowed` means the gateway is rejecting writes. See [Collector writes are rejected](./troubleshooting.mdx#collector-writes-are-rejected).
+
+Gateway metrics only confirm the gateway accepted a write, not that it reached the backend.
 Create a `metrics-reader` key scoped to the same cluster and query the Query Proxy
 for your first metric. Set `PROJECT` and `TENANT_CLUSTER` to the cluster's project and
 instance name. See [Create a reader key](./configure-metrics-access.mdx#create-a-reader-key) for the
@@ -254,19 +288,29 @@ spec:
         virtualCluster: "${TENANT_CLUSTER}"
 EOF
 
+kubectl get secret -n vcluster-platform gateway-fleet-observability-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/gateway-ca.crt
 GATEWAY_POD=$(kubectl get pod -n vcluster-platform -l app.kubernetes.io/name=gateway,app.kubernetes.io/instance=fleet-observability -o jsonpath='{.items[0].metadata.name}')
 kubectl port-forward -n vcluster-platform pod/$GATEWAY_POD 8081:8081 &
 PF_PID=$!
-curl -k -G --retry 5 --retry-connrefused --retry-delay 1 \
+curl -G --retry 5 --retry-connrefused --retry-delay 1 \
+  --resolve gateway-fleet-observability.vcluster-platform.svc.cluster.local:8081:127.0.0.1 \
+  --cacert /tmp/gateway-ca.crt \
   -H "Authorization: Bearer $METRICS_READER_TOKEN" \
   -H "X-Vcluster-Platform-Project: $PROJECT" \
   -H "X-Vcluster-Platform-Instance: $TENANT_CLUSTER" \
   --data-urlencode 'query=up' \
-  https://127.0.0.1:8081/api/v1/query
+  https://gateway-fleet-observability.vcluster-platform.svc.cluster.local:8081/api/v1/query
 kill $PF_PID
 ```
 
+The gateway's certificate names its in-cluster Service, not `127.0.0.1`, so `--resolve`
+sends that name through the port-forward and `--cacert` verifies the certificate against
+the gateway's CA.
+
 A non-empty `result` array confirms the write reached the backend and is queryable.
+
+The reader key stays in place for later queries. To remove it when you're done, run
+`kubectl delete accesskey "loft-metrics-reader-p-${PROJECT}-${TENANT_CLUSTER}"`.
 
 If writes aren't showing up, see [Troubleshooting](./troubleshooting.mdx).
 
@@ -279,18 +323,18 @@ apiVersion: management.loft.sh/v1
 kind: ArgoCDApplication
 metadata:
   name: fleet-grafana
-  namespace: p-my-project          # replace with your project namespace
+  namespace: p-default             # your project namespace
 spec:
   displayName: "Fleet Grafana"
   destination:
     cluster:
-      name: loft-cluster           # the reserved name for Platform's local cluster; don't change this
+      name: loft-cluster           # the cluster Platform runs on, named loft-cluster by default
   templateRef:
     name: fleet-observability-grafana
   parameters:
     destinationNamespace: vcluster-platform
-    platformHost: platform.example.com
-    project: default
+    platformHost: platform.example.com   # replace with your Platform host
+    project: default               # Argo CD AppProject, not the Platform project
 ```
 
 ```bash
