@@ -57,6 +57,11 @@ const (
 	// is being torn down. Applications are not applied while it is, because a recreated
 	// application would hold up the destination's own deletion.
 	StackInstanceReasonDestinationDeleting = "DestinationDeleting"
+	// StackInstanceReasonOwnerAccessDenied is set on the Ready condition when the owner may no
+	// longer deploy the stack's tasks onto its destination: an Argo CD task on a control plane
+	// cluster needs update on that cluster. Nothing is applied until the owner regains it, and
+	// the applications already deployed are left in place.
+	StackInstanceReasonOwnerAccessDenied = "OwnerAccessDenied"
 )
 
 // +genclient

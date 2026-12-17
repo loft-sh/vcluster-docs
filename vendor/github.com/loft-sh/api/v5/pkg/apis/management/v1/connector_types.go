@@ -260,6 +260,14 @@ type ConnectorArgoCDSpec struct {
 // ConnectorArgoCDSelfHostedSpec configures a self-hosted Argo CD instance.
 type ConnectorArgoCDSelfHostedSpec struct {
 	ConnectorArgoCDServer `json:",inline"`
+
+	// VirtualClusterNamingMode selects generated (the default) or legacy cluster
+	// names. Legacy uses loft-{project}-vcluster-{name} without truncation or a
+	// Platform hash. Names must be unique across Platforms sharing Argo CD.
+	// Changing the mode renames existing registrations on their next sync.
+	// Control plane cluster names are unaffected. Data key "virtualClusterNamingMode".
+	// +optional
+	VirtualClusterNamingMode string `json:"virtualClusterNamingMode,omitempty"`
 }
 
 // ConnectorArgoCDAkuitySpec configures an Akuity-managed Argo CD instance. The Argo CD

@@ -6296,6 +6296,7 @@ func autoConvert_v1_ConnectorArgoCDSelfHostedSpec_To_management_ConnectorArgoCDS
 	if err := Convert_v1_ConnectorArgoCDServer_To_management_ConnectorArgoCDServer(&in.ConnectorArgoCDServer, &out.ConnectorArgoCDServer, s); err != nil {
 		return err
 	}
+	out.VirtualClusterNamingMode = in.VirtualClusterNamingMode
 	return nil
 }
 
@@ -6308,6 +6309,7 @@ func autoConvert_management_ConnectorArgoCDSelfHostedSpec_To_v1_ConnectorArgoCDS
 	if err := Convert_management_ConnectorArgoCDServer_To_v1_ConnectorArgoCDServer(&in.ConnectorArgoCDServer, &out.ConnectorArgoCDServer, s); err != nil {
 		return err
 	}
+	out.VirtualClusterNamingMode = in.VirtualClusterNamingMode
 	return nil
 }
 

@@ -116,6 +116,15 @@ type ProjectSpec struct {
 	// +optional
 	AllowedNetworkEnvironments []AllowedNetworkEnvironment `json:"allowedNetworkEnvironments" jsonschema:"nullable"`
 
+	// AllowedMachines restricts which Machines the NodeClaims of this project
+	// are placed on. An entry is an exact Machine name ("metal3.bare-metal-1")
+	// or a provider wildcard ("metal3.*"). It only narrows the machines the
+	// project's tenant may use, and it reserves nothing: a project without the
+	// list can still take a listed machine. If unset (nil), all Machines are
+	// allowed; an empty list disallows all Machines.
+	// +optional
+	AllowedMachines []AllowedMachine `json:"allowedMachines" jsonschema:"nullable"`
+
 	// DefaultNodeProfile is the default NodeProfile applied to nodes in this
 	// project when none is selected explicitly. It is overridden by the
 	// vCluster-level privateNodes.defaultProfile and by per-node/per-pool
@@ -272,6 +281,14 @@ type AllowedNodeProfile struct {
 // are rejected at creation if they contain a dot, so no such prefix could ever match.
 type AllowedNetworkEnvironment struct {
 	// Name is the exact name of the NetworkEnvironment.
+	// +optional
+	Name string `json:"name,omitempty"`
+}
+
+// AllowedMachine restricts which Machine a project's NodeClaims may be placed on.
+type AllowedMachine struct {
+	// Name of the Machine, or "<provider>.*" to allow all Machines of the
+	// given provider.
 	// +optional
 	Name string `json:"name,omitempty"`
 }
