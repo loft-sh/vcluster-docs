@@ -19,7 +19,7 @@ A rack isn't a separate object. It's the set of selected machines that have the 
 1. Each machine runs the in-band checks of its per-machine profiles in the validation cluster, as without rack burn-in. A machine that no per-machine profile selects skips this step.
 2. A machine that passes and that a group profile selects is held in the validation cluster for its group.
 3. When `expectedMachineCount` machines of the group passed, the platform runs one NCRE Certification across the nodes of all held machines of the group.
-4. If the group test passes, the platform releases every held machine of the group to tenants.
+4. If the group test passes, the platform releases every held machine of the group to tenants. A machine that passes while the group test runs isn't part of that test. It waits for the test to end. The exception is a machine that completes the group while a test runs that an admin started early, or that has the start annotation itself. It starts a new test across the whole group.
 5. If the group test fails, or the group doesn't complete in time, all machines of the group stay held. They stay held until a new group test passes, or until an admin [releases them](#act-on-a-group).
 
 A machine that passes after its group passed is released at once, without a group test of its own. A group is never split. This also applies to a machine that replaces one of a passed rack. See [Replace a machine of a rack](#replace-a-machine-of-a-rack).
@@ -96,14 +96,19 @@ NCRE enforces the pass criteria in the template, for example a threshold such as
 - A group is scoped to one node provider. Group identity is the node provider, the `labelKey`, and the label value.
 - Group profiles that select the same machine with the same `labelKey` merge into one group test. The test runs the categories of all these profiles in one Certification.
 - Group profiles with the same `labelKey` must have the same `expectedMachineCount`. Otherwise the group is `Blocked`.
-- A machine that group profiles with different `labelKey` values select is never held. It gets the condition `GroupProfilesConflict` and a warning event of the same name. Both name the profiles and their label keys. The machine is released after its per-machine profiles, without a group test.
+- A machine that group profiles with different `labelKey` values select is never held. When it passes its per-machine profiles, it gets the condition `GroupProfilesConflict` and a warning event of the same name. Both name the profiles and their label keys. The machine is released after its per-machine profiles, without a group test.
 - A group profile that's added after a machine passed doesn't hold that machine. Re-run the machine's validation to hold it.
 
 ### Group test without per-machine burn-in
 
 A group profile can select machines that no per-machine profile selects. Such a machine passes its in-band attempt as soon as it joins the validation cluster, and counts toward its group at once. Its attempt message is "Only group profiles select the machine, so it runs no per-machine check".
 
-If such a machine has no value under `labelKey`, or group profiles with different `labelKey` values select it, it belongs to no group. It then waits for a check and fails setup, the same as a machine that no profile selects. So a machine is never validated without any check. Use a selector that only matches machines with a rack label.
+If such a machine has no value under `labelKey`, or group profiles with different `labelKey` values select it, it belongs to no group. It then waits for a check and fails setup, the same as a machine that no profile selects. Its attempt message starts with "Waiting because the group profiles that select the machine hold it for no group". Use a selector that only matches machines with a rack label.
+
+Such a machine is never validated without any check:
+
+- If it leaves its group, for example because you delete the group profile, its in-band validation runs again. The machine gets a `GroupOnlyMachineLeftGroup` event.
+- If an admin releases it before any group test ran on it, its `Validated` condition is False with reason `ReleasedWithoutAnyCheck`. It can't be assigned to a tenant. To validate it, re-run its validation. To give it a per-machine check, add a per-machine profile that selects it, then re-run its validation.
 
 In this mode, faults of a single server show up as group failures, and blame is weaker. To find single-server faults first, add a per-machine profile.
 
@@ -118,13 +123,13 @@ spec:
       groupWaitTimeout: 24h
 ```
 
-The wait counts from when the earliest of the group's waiting machines was held, until the group test starts. It also runs while the group is `Blocked`. When it runs out, the group becomes `TimedOut`, with a message such as "Timed out after 24h0m0s with 17/18 machines of the group passed". No group test runs, and every machine of the group stays held until an admin acts.
+The wait counts from when the earliest of the group's waiting machines was held, at its pass or when it moved into the group, until the group test starts. It also runs while the group is `Blocked`. When it runs out, the group becomes `TimedOut`, with a message such as "Timed out after 24h0m0s with 17/18 machines of the group passed". No group test runs, and every machine of the group stays held until an admin acts.
 
-A machine that passes later and completes a `TimedOut` group starts the group test without an admin.
+A machine that passes or moves into a `TimedOut` group later waits a new `groupWaitTimeout`. If it completes the group, it starts the group test without an admin.
 
 ## Follow a group
 
-Each Machine of a group shows the group's state in `status.validation.group`. Every held machine of one group has the same values.
+Each Machine of a group shows the group's state in `status.validation.group`. The held machines of one group show the same result and attempt. `holdStartTime` is per machine.
 
 ```yaml title="Machine status excerpt"
 status:
@@ -150,26 +155,26 @@ status:
 | `attempt` | How many group tests started. It goes up with each start. |
 | `previousResult` | The result the group had when the current attempt started, or before a release. |
 | `certification` | The name of the group test's NCRE Certification in the validation cluster. |
-| `blamedMachines` | The machines whose nodes NCRE recorded as failed. Set after `TestFailed`. |
-| `testedMachines` | The machines the failed test ran on. Set after `TestFailed`. |
+| `blamedMachines` | The machines whose nodes NCRE recorded as failed. Set after `TestFailed`, and kept if the group times out later. |
+| `testedMachines` | The machines the failed test ran on. Set after `TestFailed`, and kept if the group times out later, as `certification` and `blamedMachines` are. |
 | `holdStartTime` | When the machine was held for the group. The wait timeout counts from the earliest one. |
 
 | `result` | Meaning | `Validated` condition |
 | -- | -- | -- |
 | `Waiting` | The machine passed and waits for the group to complete. | Unknown, reason `WaitingForGroup` |
-| `Blocked` | The group is misconfigured and doesn't start on its own. | Unknown, reason `GroupBlocked` |
+| `Blocked` | The group is misconfigured. It starts once you fix the cause, or with the start annotation. | Unknown, reason `GroupBlocked` |
 | `Running` | The group test runs. | Unknown, reason `GroupTestRunning` |
 | `Passed` | The group test passed. The machine is released. | True |
 | `TestFailed` | NCRE recorded at least one node of the group as failed. | False, reason `GroupTestFailed` |
 | `SetupFailed` | The group test couldn't run. | False, reason `GroupTestFailed` |
-| `TimedOut` | The group didn't complete within `groupWaitTimeout`. | False, reason `GroupWaitTimedOut` |
-| `Released` | An admin released the machine. | True, reason `ReleasedWithoutGroupTest` or `ReleasedAfterGroupTestFailed` |
+| `TimedOut` | The group didn't start its group test within `groupWaitTimeout`, because it wasn't complete or was `Blocked`. | False, reason `GroupWaitTimedOut` |
+| `Released` | An admin released the machine. | True, reason `ReleasedWithoutGroupTest` or `ReleasedAfterGroupTestFailed`. False, reason `ReleasedWithoutAnyCheck`, for a machine that no check ever ran on. |
 
-A held machine can't be assigned to a tenant. The platform refuses the assignment with an error that says the machine is waiting for, or held for, its group.
+A held machine can't be assigned to a tenant. The platform refuses the assignment with an error that says the machine is waiting for, or held for, its group. For a machine released without any check, the error says it "was released without any check from its group".
 
 ### Read the test report
 
-The platform doesn't store the report of the group test. Read it from the Certification in the validation cluster with NCRE's own tools. The `certification` field names it. The platform deletes the Certification one day after the test ended, so read the report within that day. The platform deletes the Certification at once when validation stops, for example when you remove the validation tier or the node provider. It also deletes it when the last machine leaves a running group.
+The platform doesn't store the report of the group test. Read it from the Certification in the validation cluster with NCRE's own tools. The `certification` field names it. The platform deletes the Certification one day after the test ended, so read the report within that day. If an admin releases the group after the test ended, the day counts from the release. The platform deletes the Certification at once when validation stops, for example when you remove the validation tier or the node provider. It also deletes it when the last machine leaves the group.
 
 ## Act on a group
 
@@ -181,7 +186,7 @@ Admins act on a group with annotations on its Machines. The platform removes eac
 | `machines.vcluster.com/rerun-group-validation` | Any held machine of the group | Run the group test again, for example after `TestFailed` or `SetupFailed`. |
 | `machines.vcluster.com/release-group` | Any held machine of the group | Release every held machine of the group. |
 | `machines.vcluster.com/release-from-group` | One held machine | Release only this machine. |
-| `machines.vcluster.com/release-group-except-blamed` | A machine that the failed test ran on | Release the machines the failed test ran on, except the blamed ones. |
+| `machines.vcluster.com/release-group-except-blamed` | Any held machine whose group result is `TestFailed`, or `TimedOut` after a failed test | Release the machines the failed test ran on, except the blamed ones. |
 
 For example, to start rack R07 early with the 17 trays that passed while one tray is out for repair:
 
@@ -194,15 +199,15 @@ kubectl annotate machines.management.loft.sh gpu-01 machines.vcluster.com/start-
 The start and re-run annotations both start the next attempt from any result except `Running` and `Passed`. The platform removes the annotation when the attempt starts, and emits a `GroupTestStarted` event on the machine.
 
 - Annotations on several machines of one group lead to one attempt.
-- An annotation that you set while a group test runs starts the next attempt after the running one ends.
+- An annotation that you set while a group test runs starts the next attempt after the running one ends. The exception is an annotation on a machine that completes the group: it starts a new test across the whole group at once.
 - To ask for another attempt on the machine whose annotation started the running attempt, set the annotation to a new value, such as a timestamp. The same value is removed as already served, with a `GroupTestRequestServed` event.
-- A request on a machine whose group passed, or on a machine that isn't held for a group, is removed with a warning event `GroupRequestDropped`.
+- A request on a machine whose group passed, that was released, or that isn't held for a group is removed with a warning event `GroupRequestDropped`.
 
 After a failed group test, you can also re-run the per-machine validation of a machine. When the machine passes again, it completes its group again, and a new group test runs across all held machines.
 
 ### Release
 
-A released machine gets the group result `Released`, and `previousResult` keeps where the group stood. It can be assigned to tenants. A released machine no longer counts toward its group. The passed count of the remaining machines drops, and a later group test doesn't include it. If the released machine passes its per-machine validation again, it's held for its group again.
+A released machine gets the group result `Released`, and `previousResult` keeps where the group stood. It can be assigned to tenants, unless no check ever ran on it (reason `ReleasedWithoutAnyCheck`). The `Validated` reason is `ReleasedAfterGroupTestFailed` after a failed group test or a failed setup, also when the group timed out after a failed test. Otherwise it's `ReleasedWithoutGroupTest`. A released machine no longer counts toward its group. The passed count of the remaining machines drops, and a later group test doesn't include it. If the released machine passes its per-machine validation again, it's held for its group again.
 
 - `release-group` sets `release-from-group` on every other held machine of the group, so each machine records its own release.
 - A release that you set while the group test runs waits until the test ended on every held machine.
@@ -210,11 +215,11 @@ A released machine gets the group result `Released`, and `previousResult` keeps 
 
 ### Release all except blamed
 
-Use `release-group-except-blamed` after a `TestFailed` group test to release the machines that NCRE didn't blame. Set it on a machine that the failed test ran on. It releases the machines in `testedMachines` that aren't in `blamedMachines`. A machine that passed after the test started stays held.
+Use `release-group-except-blamed` after a failed group test to release the machines that NCRE didn't blame. It releases the machines in `testedMachines` that aren't in `blamedMachines`. A machine that passed after the test started stays held. The annotation also works when the group timed out after the failed test. The machine with the annotation gets a `GroupReleaseSparedBlamed` event if it stays held. The event says how many machines were released, or why none was.
 
 NCRE blames single nodes only with `testScale: diagnose` in the template. That mode splits the failed nodes and tests again until it finds the faulty ones. With the default `testScale: full-scale`, NCRE blames every node of the group, so this annotation releases no machine.
 
-On a group that isn't `TestFailed`, for example a `TimedOut` group, the annotation is removed with a warning event `GroupRequestDropped`.
+On a group without a failed group test, for example a group that timed out before any test ran, the annotation is removed with a warning event `GroupRequestDropped`.
 
 To test the blamed machines again, re-run their per-machine validation. The released machines no longer count toward the group, so the remaining group usually needs the start annotation, or a lower `expectedMachineCount`.
 
@@ -225,7 +230,7 @@ A replacement machine runs its per-machine checks like any new machine. What hap
 | The rack | The replacement machine |
 | -- | -- |
 | Passed its group test | Is released to tenants as soon as it passes its per-machine checks. No new group test runs. |
-| Was released by an admin, for example after `TimedOut` or `TestFailed` | Waits for its group with a passed count of 1. After `groupWaitTimeout`, the group becomes `TimedOut`. Release the machine with the `release-from-group` annotation. |
+| Was released by an admin, for example after `TimedOut` or `TestFailed` | Waits for its group with a passed count of 1. If the replaced Machine still exists with the rack label, the group is `Blocked` instead, because the released machines still count as selected. After `groupWaitTimeout`, the group becomes `TimedOut`. Release the machine with the `release-from-group` annotation. If only group profiles select the machine, a release leaves it without any check. Start the group test instead. |
 
 A replacement never pulls the other machines of a passed rack back into validation. Machines that tenants use stay with the tenants, and they keep their group result `Passed`. The replacement counts on that result to skip the group test.
 
@@ -237,7 +242,7 @@ A replacement never pulls the other machines of a passed rack back into validati
 | `Blocked: 20 machines of the group are selected, more than the 18 expected` | More machines with the group's label value are selected than `expectedMachineCount`. This count includes every selected machine, also the ones that haven't passed yet. Fix the selector, the labels, or the count, or start the group with the start annotation. |
 | `Blocked: the group profiles expect different machine counts` | Group profiles with the same `labelKey` set different values for `expectedMachineCount`. Align the profiles, or start the group with the start annotation. |
 | Condition `GroupProfilesConflict` on a machine | Group profiles with different `labelKey` values select the machine. Change the selectors so that the profiles don't overlap. |
-| `SetupFailed` | The group test couldn't run. Common causes are a missing or invalid ConfigMap, group profiles whose templates conflict, NCRE or the DRA driver missing in the validation cluster, a failure that names no node, or a test past its timeouts. A machine that leaves the group while the test runs also ends the test as `SetupFailed`. Fix the cause and set the re-run annotation. |
+| `SetupFailed` | The group test couldn't run. Common causes are a missing or invalid ConfigMap, group profiles whose templates conflict, NCRE or the DRA driver missing in the validation cluster, a failure that names no node, or a test past its timeouts. The test also ends as `SetupFailed` when a machine leaves the group while it runs, when different sets of group profiles select the machines of the group, when the validation tier names another cluster or namespace while it runs, or when someone deletes the Certification. The message names the cause. Fix the cause and set the re-run annotation. |
 | A machine is never held | The machine has no value under `labelKey`, or no group profile selects it. On NICo, check that the machine is labeled. With NetBox, a rack name that isn't a valid label value is skipped, so the machine gets no rack label. |
-| A replacement machine stays `Waiting` | Its rack was released by an admin instead of passing its group test, so no machine of the rack has a group result `Passed`. Release the machine with the `release-from-group` annotation. |
+| A replacement machine stays `Waiting` or `Blocked` | Its rack was released by an admin instead of passing its group test, so no machine of the rack has a group result `Passed`. Release the machine with the `release-from-group` annotation. |
 | A machine that was held left its group | It lost its label, or a group profile no longer selects it. A waiting group waits again if it's no longer complete. A running group test ends as `SetupFailed`. |
