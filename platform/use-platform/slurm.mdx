@@ -1,0 +1,158 @@
+---
+title: Manage Slurm clusters
+sidebar_label: Slurm
+sidebar_position: 3.5
+slug: /use-platform/slurm
+description: Create Slurm clusters, configure worker capacity and partitions, grant SSH access, submit a first job, and manage the cluster lifecycle.
+---
+
+import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
+import PageVariables from '@site/src/components/PageVariables';
+import Label from '@site/src/components/Label';
+import FeatureTable from '@site/src/components/FeatureTable';
+
+<FeatureTable names="slurm" />
+
+<PageVariables PROJECT="research--default" OWNER="research--alice" RESEARCHER="research--bob" CLUSTER="team-alpha" SLURM_TEMPLATE="research-slurm" NODE_PROVIDER="cpu-provider" />
+
+As a project user, create a Slurm cluster from an offering that your platform admin has prepared in vCluster Platform. Configure its worker capacity and partitions, then connect over SSH to submit jobs.
+
+The platform UI supports cluster creation, status, and membership. This guide uses the management API for automation. Platform admins start with [Define Slurm service templates](../tenants/templates/slurm-templates.mdx).
+
+## Before you begin
+
+- Your platform admin has [enabled Slurm](../tenants/manage-tenants/create-and-configure-tenants.mdx#enable-slurm) for the tenant and prepared both allowed templates, storage, and the login endpoint.
+- You have Project User permissions to create and manage your own cluster, or Project Admin permissions to manage project Slurm resources. The cluster owner can't change after creation. Managing a pool on someone else's cluster needs additional project permissions.
+- The pool-backed example needs private nodes and an available node provider configured to supply CPU worker nodes. Ask the platform admin to confirm Auto Nodes entitlement and capacity.
+- To register your own SSH key, the tenant's SSH keys capability must be enabled.
+
+Before creating the cluster, confirm the offering's storage settings with the platform admin. If you need accounting, confirm that the template enables it. You can't enable or disable accounting on an existing cluster. See [Template storage and accounting](../tenants/templates/slurm-templates.mdx#decide-storage-and-accounting-before-creating-clusters).
+
+Connect to the management API for the creation and management commands:
+
+```bash
+vcluster platform connect management
+```
+
+If the Slurm API isn't available, ask the platform admin to run the [API availability check](../tenants/templates/slurm-templates.mdx#check-api-availability).
+
+## Create a cluster and capacity
+
+Choose a cluster name of at most 48 characters, without dots, that doesn't match an existing Kubernetes cluster name in the project. A node set's `slurmName` is at most 40 characters and can't be `all` or `all-gpus`.
+
+Save the following as `slurmcluster.yaml`. The example provisions a two-node pool and makes its `debug` partition the default. Replace the provider reference with one available to the cluster owner and configured to supply CPU worker nodes. For GPU workers, follow [GPU capacity](#gpu-capacity).
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="slurmcluster.yaml"
+  code={"apiVersion: management.loft.sh/v1\nkind: SlurmCluster\nmetadata:\n  name: [[GLOBAL:CLUSTER]]\n  namespace: p-[[GLOBAL:PROJECT]]\nspec:\n  owner:\n    user: [[GLOBAL:OWNER]]\n  templateRef:\n    name: [[GLOBAL:SLURM_TEMPLATE]]\n---\napiVersion: management.loft.sh/v1\nkind: SlurmNodeSet\nmetadata:\n  name: [[GLOBAL:CLUSTER]]-cpu\n  namespace: p-[[GLOBAL:PROJECT]]\nspec:\n  clusterRef:\n    name: [[GLOBAL:CLUSTER]]\n  slurmName: cpu\n  nodePool:\n    replicas: 2\n    template:\n      providerRef: [[GLOBAL:NODE_PROVIDER]]\n---\napiVersion: management.loft.sh/v1\nkind: SlurmPartition\nmetadata:\n  name: [[GLOBAL:CLUSTER]]-debug\n  namespace: p-[[GLOBAL:PROJECT]]\nspec:\n  clusterRef:\n    name: [[GLOBAL:CLUSTER]]\n  slurmName: debug\n  # Refers to the Slurm name, rather than the Kubernetes object name.\n  nodeSets: [cpu]\n  default: true\n  config:\n    MaxTime: \"00:10:00\""}
+/>
+
+Apply the file with `kubectl apply -f slurmcluster.yaml`.
+
+A node set uses either `nodePool` to provision nodes or `nodeSelector` to select nodes already available in the created cluster. Don't configure both. Keep selectors disjoint so a node doesn't run multiple Slurm workers. Every node set joins `all`, and GPU node sets also join `all-gpus`. A node set gets its own partition unless `partition: false` disables it.
+
+Only one partition can have `default: true`. Without an explicit default, `all` is the default partition.
+
+### GPU capacity
+
+Ask the platform admin to prepare [GPU drivers and device support](/docs/vcluster/overview/gpu-and-accelerator-support) before creating GPU workers. For a pool-backed node set, constrain `spec.nodePool.template.requirements` to node types with the intended GPU count. Only node types allowed by the project are considered. Matching node types must agree on GPUs per node.
+
+The GPU count comes from the template's `worker.resources` setting for `nvidia.com/gpu`, then matching node types for a pool, or observed ready nodes for a selector. Node types can declare their count with `vcluster.com/gpus-per-node` or the `nvidia.com/gpu` resource. Check `GPUsResolved` on the node set before submitting GPU jobs.
+
+## Verify readiness
+
+Inspect the resources and the cluster's conditions:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={"kubectl get slurmclusters.management.loft.sh,slurmnodesets.management.loft.sh,slurmpartitions.management.loft.sh -n p-[[GLOBAL:PROJECT]]\nkubectl get slurmclusters.management.loft.sh [[GLOBAL:CLUSTER]] -n p-[[GLOBAL:PROJECT]] -o yaml"}
+/>
+
+Check more than the cluster's `Ready` condition:
+
+| Check | What it confirms |
+| --- | --- |
+| `TemplateResolved` | The Slurm template resolves successfully |
+| `VirtualClusterReady` | The underlying Kubernetes cluster is ready |
+| `SlurmStackDeployed` | The Slurm installation is ready |
+| `SlurmReady` | Slurm controller, REST API, login pods, and enabled accounting are ready |
+| `UsersSynced` | Account synchronization has succeeded |
+| `NodeSetsReady` | Every node set reports ready |
+| Node set `Ready` and `NodesReady` | The requested workers have been configured and their Slurm pods are ready |
+| `NodesHealthy` | Slurm hasn't reported drained or down nodes |
+
+`UsersSynced`, `NodeSetsReady`, and `NodesHealthy` are advisory. They don't determine the cluster's overall `Ready` condition. Verify them before handing the service to cluster users.
+
+Before handing the cluster to another user, read `status.loginAddress.host` and `status.loginAddress.port` from the cluster output. Share the reachable host, port, available partition, and the user's Linux name from the [members response](#manage-membership-and-ssh-access). The user doesn't need management API access to use that connection information.
+
+## Manage membership and SSH access
+
+A cluster user needs a user-owned SSH key, permission to log in, and a synchronized Linux account. Each user registers their own public key in <Label>SSH Keys</Label> in their platform UI profile. For API registration, the key name prefix must start with `<tenant>--`, such as `research--alice-`. Team-owned SSH keys don't grant Slurm login access.
+
+The owner and Project Admins have login access. Grant another user `create` on the `ssh` subresource through the cluster's `spec.access`. Append a rule like this to the existing access list:
+
+<InterpolatedCodeBlock
+  language="yaml"
+  code={"# Entry under SlurmCluster.spec.access.\n- verbs: [create]\n  subresources: [ssh]\n  users: [\"[[GLOBAL:RESEARCHER]]\"]"}
+/>
+
+Use a separate `sudo` grant only for users who need administrative access. Granting SSH alone doesn't grant sudo. The platform allocates Linux user IDs (UIDs) and group IDs (GIDs) for users and teams. Don't edit those IDs to repair an access problem. Use the member response's `linuxName` when connecting, rather than assuming the platform username is the Linux username.
+
+Inspect members through the management API:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={"kubectl get --raw '/apis/management.loft.sh/v1/namespaces/p-[[GLOBAL:PROJECT]]/slurmclusters/[[GLOBAL:CLUSTER]]/members'"}
+/>
+
+Check `linuxName`, `linuxUID`, and any `skipReason`. A member with `NoSSHKey` needs a valid user-owned key. Resolve skipped accounts before handing out login details.
+
+## Connect and submit a first job
+
+As a cluster user, get your Linux username, login host, port, and partition from the project admin or cluster owner. You need SSH access and your private key. Kubernetes access isn't required for these steps.
+
+Connect using the host and port supplied by the project admin or cluster owner:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={"ssh -p [[VAR:SSH_PORT:22]] [[VAR:LINUX_USER:alice]]@[[VAR:LOGIN_HOST:slurm.example.com]]"}
+/>
+
+Run the following on the login node. Work in your shared home directory so workers and login nodes see the same results. Choose an available partition from `sinfo`.
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={"cd ~\nsinfo\nsbatch --partition=[[VAR:PARTITION:debug]] --nodes=1 --ntasks=1 --time=00:01:00 --output=first-job-%j.out --wrap='hostname'\nsqueue --me"}
+/>
+
+`sbatch` prints the job ID. While the job is pending, `squeue` shows its reason for waiting. After it finishes, read `first-job-<job-id>.out` in your home directory. The file should contain the worker's hostname. A completed job can disappear from `squeue`.
+
+When the offering includes accounting, use `sacct -j <job-id>` to inspect the job's recorded state. See the upstream [Slurm user guide](https://slurm.schedmd.com/quickstart.html) and [sbatch reference](https://slurm.schedmd.com/sbatch.html) for job options.
+
+## Operate the cluster
+
+- **Update configuration.** Change reusable settings in the Slurm template, allowed cluster overrides in `spec.slurmConf`, and capacity or partition settings in their own resources. Check `TemplateSynced`, deployment conditions, and worker health after each change. A change to the Kubernetes template configuration doesn't reconfigure the existing Kubernetes cluster automatically. Check `TemplateSynced` for reason `KubernetesChangePending` before planning its replacement.
+- **Protect running jobs.** Plan worker updates and capacity reductions around active work. Lowering node-pool replicas doesn't drain Slurm jobs first. Stop new submissions and wait for or cancel affected jobs before reducing capacity.
+- **Manage membership.** Update project membership or cluster access grants and check `UsersSynced` and the members response. Removing a platform grant isn't proof that an existing SSH session or job has ended. Verify access revocation for your operating policy.
+- **Remove a node set.** Delete its `SlurmNodeSet`, rather than its managed NodePool. Cleanup waits for the Slurm deployment to omit the node set before releasing the pool. If deletion is blocked, fix the cluster's render or deployment error.
+- **Delete a cluster.** Stop new submissions. Wait for or cancel running jobs, then back up data. Delete the `SlurmCluster`. Cleanup removes its Slurm Stack, node sets and managed pools, partitions, and the Kubernetes cluster it created. Don't assume storage survives. Verify the storage class's reclaim policy and your backup before deletion.
+
+An existing persistent volume keeps its volume type, storage class, and access modes. Claim sizes can grow but can't shrink. A template edit can be accepted while an existing cluster refuses its application and keeps the old configuration. Check `TemplateResolved` for reason `ErrorApplyingChanges`. Ask the platform admin to review [storage and accounting constraints](../tenants/templates/slurm-templates.mdx#decide-storage-and-accounting-before-creating-clusters) before changing an offering.
+
+## Troubleshoot
+
+| Symptom | Check and next action |
+| --- | --- |
+| Slurm is absent from a tenant's UI or API | Ask the platform admin to check the tenant's Slurm capability and your resource permissions |
+| `TemplateResolved=False` | Check template visibility, project allowlists, referenced versions, and validation messages |
+| `TemplateResolved=False` with reason `ErrorApplyingChanges` | A template update is incompatible with existing storage or accounting. Restore a compatible template configuration |
+| `VirtualClusterReady=False` | Check the Kubernetes template, parameter defaults, project quota, and cluster placement |
+| Slurm installation remains pending | Check the deployment condition and Stack task errors, then inspect image pulls, chart access, operator readiness, and pending storage claims |
+| `UsersSynced=False` or a skipped member | Check agent connectivity, SSH grants, the user-owned key, and the member's `skipReason` |
+| Login address is missing | Check login pod readiness and the Service's assigned load balancer address. Verify the endpoint is reachable from the user's network |
+| `GPUsResolved=False` with reason `InvalidGPUs` | Check configured GPU counts. Restrict pool requirements to allowed node types with the same GPUs per node |
+| Workers aren't ready | Check node-pool capacity, selectors, GPU discovery, and worker registration. Inspect the node set's conditions |
+| Cluster says `Ready` but jobs remain pending | Check node-set readiness, `NodesHealthy`, available partitions, and the reason reported by `squeue` |
+
+For the deployment and agent layer, see [Control plane clusters and agents](../administer/control-plane-clusters/what-are-clusters.mdx).
