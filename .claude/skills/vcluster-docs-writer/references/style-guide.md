@@ -135,6 +135,72 @@ run. To see these hits while writing or reviewing a page, run:
 vale --minAlertLevel suggestion path/to/page.mdx
 ```
 
+## Word Choice: idioms and informal phrases
+
+Prefer wording that names the action or relationship precisely. Replace figurative
+expressions when their meaning depends on familiarity with English idioms. Keep
+established technical terms when they are precise for the intended audience. Preserve
+the original meaning when rewriting, and use consistent wording for the same operation.
+Keep the conversational tone.
+
+These phrases are fine. They're common in technical writing:
+
+- "by hand", as in "you don't create them by hand"
+- "out of the box", when the context makes its meaning clear. Otherwise, name the
+  behavior, such as "works with the default configuration" or "requires no additional
+  configuration", whichever is accurate.
+- "scrape", for collecting metrics
+- "on top of", for adding functionality or constraints to a base, as in "add your own
+  policies on top of the defaults"
+
+Check these phrases and replace them when a more specific one fits:
+
+| Phrase | Usually means | Instead of | Write |
+|---|---|---|---|
+| bring your own | use your own, provide your own, use an existing | Use this page to bring your own serving certificate. | Use this page to provide your own serving certificate. |
+| hand out | provide, assign, allocate, give access to | Create one instance per server you want to hand out. | Create one instance per server you want to provide to users. |
+| deliver | send, provide, create, write | Namespace is the namespace the Secret is delivered to. | Namespace is the namespace the Secret is created in. |
+| name the problem | identify, describe, report | The error message names the problem. | The error message identifies the problem. |
+| refuse | reject, deny, block, stop | The proxy refuses server-side apply. | The proxy rejects server-side apply requests. |
+
+Keep "deliver" for moving something from one place to another, such as a webhook that
+delivers an event to an endpoint. The same goes for "carry": see
+[Word Choice: "carry"](#word-choice-carry). Keep "refused" when quoting an error message,
+such as `connection refused`. Keep any of these words inside quoted UI text, API names,
+and code.
+
+### Negatives: "verb no noun"
+
+Use the negative form that makes the outcome easiest to understand in context.
+Both "its scrape job finds no targets" and "its scrape job doesn't find any targets"
+are acceptable. When a contraction makes the negative easier to notice, prefer it.
+
+- **Alternative**: If you skip a component, such as the optional Fleet Intelligence Agent,
+  its scrape job finds no targets.
+- **Prefer when clearer**: If you skip a component, such as the optional Fleet Intelligence
+  Agent, its scrape job doesn't find any targets.
+
+Keep "no" when the alternative is awkward or changes the meaning, as in "the setting has
+no effect" or a quoted error message such as `has no synced host object`.
+
+### Passive voice
+
+Prefer active voice, as described in the core principles. Name the actor: "the syncer
+creates the Secret" instead of "the Secret is created". Passive voice is fine when the
+actor is unknown or doesn't matter to the reader. `Google.Passive` flags passive
+constructions at `suggestion` level.
+
+### Vale
+
+The `Loft.idioms` Vale rule flags the phrases in the table at `suggestion` level, so it
+never fails CI. The "verb no noun" pattern doesn't have a rule, because a regular expression
+can't tell the natural cases from the ones to rewrite. Check it while reviewing. To see
+suggestions for a page, run:
+
+```bash
+vale --minAlertLevel suggestion path/to/page.mdx
+```
+
 ## Oxford Comma
 
 Use the Oxford comma (serial comma) before the last item when listing 3 or more items in a sentence.
