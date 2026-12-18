@@ -1,0 +1,333 @@
+---
+title: Install Fleet Observability as Stacks
+sidebar_label: Install with Stacks
+sidebar_position: 2
+description: Install Fleet Observability as certified Stacks, connect cluster collectors, and verify fleet metrics and GPU dashboards with a repeatable workflow.
+---
+
+import Flow, { Step } from '@site/src/components/Flow';
+import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
+import PageVariables from '@site/src/components/PageVariables';
+import SharedNodesSuitability from '@site/vcluster/_partials/admonitions/shared-nodes-suitability.mdx';
+
+As a platform admin, use certified Stacks to install [Fleet Observability](./overview.mdx) and enroll clusters through their templates.
+The Stacks manage component dependencies and health checks, so you don't create each backend, Grafana, and collector application separately.
+
+To enroll a cluster, its configuration needs the following enrollment settings.
+`integrations.observability` delivers metrics credentials, `integrations.argoCD` lets the Stack deploy its applications, and `deploy.stacks` installs the collector Stack.
+Install the fleet backend before you enroll any cluster, following the [workflow below](#install-the-fleet-backend-and-enroll-a-cluster).
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="vcluster.yaml"
+  code={'integrations:\n' +
+    '  # Deliver scoped metrics credentials to the cluster.\n' +
+    '  observability:\n' +
+    '    enabled: true\n' +
+    '    connector: fleet-observability\n' +
+    '  # Let the Stack deploy its Argo CD applications.\n' +
+    '  argoCD:\n' +
+    '    enabled: true\n' +
+    '    connector: [[VAR:ARGO_CONNECTOR:argocd]]\n' +
+    'deploy:\n' +
+    '  stacks:\n' +
+    '    - name: observability\n' +
+    '      templateRef:\n' +
+    '        name: fleet-observability-cluster\n' +
+    '      prunePolicy: Prune'}
+/>
+
+Set the Argo CD connector name to one available to the cluster.
+For GPU nodes, choose `fleet-observability-gpu-cluster` after reviewing its [operational defaults](#configure-gpu-observability).
+
+## Before you begin
+
+Versions and licensing:
+
+- Use vCluster Platform v5.1.0 or later with a license that includes Fleet Observability and the Argo CD integration.
+  Fleet Observability isn't available on installations backed by embedded Kubernetes.
+- Use vCluster v0.38 or later for the clusters you enroll.
+
+Platform configuration:
+
+- Serve the platform URL through a working ingress. A `loft.host` tunnel isn't supported for this Stack.
+- Use the `default` project and the local control plane cluster named `loft-cluster`.
+  The host Stack's bundled applications require this destination.
+  This workflow uses the `vcluster-platform` installation namespace and the `p-default` project namespace.
+- [Allow the templates](../../tenants/projects/allowed/templates.mdx) in that project.
+  Allow the host and collector StackTemplates and the `fleet-observability-tenant` cluster template.
+
+Argo CD:
+
+- [Enable the Argo CD connector on `loft-cluster`](../../integrations/gitops-cicd/argocd/connect-argocd.mdx#on-a-control-plane-cluster), the local control plane cluster.
+- Have an Argo CD connector available for each enrolled cluster.
+- Allow the Stack's chart sources and destination namespaces in your Argo CD project.
+
+Infrastructure:
+
+- Provide a default StorageClass for Prometheus.
+- Provide a load balancer reachable from the enrolled clusters if any of them use private nodes or run on other control plane clusters.
+  Those clusters require the gateway's `LoadBalancer` endpoint.
+  When every enrolled cluster uses shared nodes on `loft-cluster`, set `serviceType: ClusterIP` instead.
+
+Use the [manual pipeline workflow](./quickstart.mdx) for an existing custom backend or a deployment that needs separate component configuration.
+If you already have a fleet default connector, review that installation before proceeding.
+The host Stack can't create a second fleet default connector.
+
+## Choose the stacks
+
+Install the host Stack once, then choose one collector Stack for each cluster.
+
+| StackTemplate | Destination | Components |
+| --- | --- | --- |
+| `fleet-observability-host` | Local control plane cluster | Prometheus backend, observability connector, Grafana, and fleet GPU dashboard |
+| `fleet-observability-cluster` | Cluster | OpenTelemetry collectors |
+| `fleet-observability-gpu-cluster` | Cluster with NVIDIA GPUs | Collectors, GPU Operator, DCGM exporter, Fleet Intelligence Agent, cluster monitoring, GPU alert rules, and active health checks |
+
+Argo CD is required for these Stacks.
+The host Stack creates the connector, then the platform reconciles the gateway and Grafana datasources from it.
+The host Stack doesn't collect the control plane cluster's own metrics.
+For those metrics, [configure a control plane cluster collector](./configure-edge-collectors.mdx).
+These Stacks collect metrics. For pod logs, [configure log collection separately](./collect-pod-logs.mdx).
+
+## Install the fleet backend and enroll a cluster
+
+This workflow creates a collector-only cluster for trusted workloads on shared nodes.
+For private nodes, add the enrollment settings from the top of this page to your private-node template instead.
+The upstream [private-node examples](https://github.com/loft-sh/vcluster-stacks/tree/main/certified-stacks/fleet-observability/example) cover provider-backed and manually joined GPU nodes.
+
+<SharedNodesSuitability />
+
+<PageVariables PLATFORM_HOST="https://platform.example.com" ARGO_CONNECTOR="argocd" CLUSTER_NAME="fleet-demo" OWNER="admin" />
+
+Set the platform URL, connector name, cluster name, and owner in the examples to match your environment.
+
+<Flow id="install-fleet-observability-stacks">
+<Step title="Check the templates">
+
+Connect to the management API and confirm that the three StackTemplates and cluster template are available:
+
+```bash
+vcluster platform connect management
+kubectl get stacktemplates.management.loft.sh \
+  fleet-observability-host fleet-observability-cluster fleet-observability-gpu-cluster
+kubectl get virtualclustertemplate.management.loft.sh fleet-observability-tenant
+```
+
+Stop if a template is missing. Check that your platform release includes the Fleet Observability catalog entry.
+Don't apply a StackInstance until its templates and supporting Apps are installed.
+
+</Step>
+<Step title="Install the host Stack">
+
+Save this manifest as `fleet-observability.yaml`. It creates the backend on the local control plane cluster:
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="fleet-observability.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: StackInstance\n' +
+    'metadata:\n' +
+    '  name: fleet-observability\n' +
+    '  namespace: p-default\n' +
+    'spec:\n' +
+    '  owner:\n' +
+    '    user: [[GLOBAL:OWNER]]\n' +
+    '  templateRef:\n' +
+    '    name: fleet-observability-host\n' +
+    '  destination:\n' +
+    '    cluster:\n' +
+    '      name: loft-cluster\n' +
+    '  parameters:\n' +
+    '    # Use the externally reachable platform ingress URL.\n' +
+    '    platformHost: [[GLOBAL:PLATFORM_HOST]]\n' +
+    '    serviceType: LoadBalancer\n' +
+    '  prunePolicy: Retain'}
+/>
+
+```bash
+kubectl apply -f fleet-observability.yaml
+kubectl get stackinstance fleet-observability -n p-default \
+  -o jsonpath='{.status.phase}{"\n"}{range .status.tasks[*]}{.name}{"\t"}{.phase}{"\t"}{.message}{"\n"}{end}'
+```
+
+Wait for the StackInstance and every task to report `Healthy`.
+Prometheus requests a `20Gi` volume by default. Set `prometheusStorageSize` to change it.
+
+If the `backend` task reports `Blocked` with the message `cluster loft-cluster does not have spec.argoCD.connector set`, the Argo CD connector isn't enabled on the local control plane cluster.
+[Set the connector on `loft-cluster`](../../integrations/gitops-cicd/argocd/connect-argocd.mdx#on-a-control-plane-cluster).
+You don't need to reapply the manifest. The StackInstance retries the blocked task, so rerun the status command until every task reports `Healthy`.
+
+</Step>
+<Step title="Check the gateway address">
+
+Connect to the local control plane cluster's Kubernetes API and inspect the gateway Service:
+
+```bash
+vcluster platform connect cluster loft-cluster
+kubectl get service gateway-fleet-observability -n vcluster-platform
+```
+
+Wait until `EXTERNAL-IP` contains an address.
+The clusters you enroll in the next step send metrics to this address, so their nodes must be able to reach it over the network.
+The platform can't deliver usable credentials to private-node clusters while the address is pending.
+With `serviceType: ClusterIP`, `EXTERNAL-IP` shows `<none>`. If the command returns the Service, continue.
+For Service annotations and certificate options, see [Gateway networking and TLS](./gateway-networking-tls.mdx).
+
+</Step>
+<Step title="Create a reporting cluster">
+
+Return to the management API. Save the following manifest as `fleet-demo.yaml`.
+It uses the bundled `fleet-observability-tenant` template, which enables both integrations and installs the collector Stack:
+
+```bash
+vcluster platform connect management
+```
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="fleet-demo.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: VirtualClusterInstance\n' +
+    'metadata:\n' +
+    '  name: [[GLOBAL:CLUSTER_NAME]]\n' +
+    '  namespace: p-default\n' +
+    'spec:\n' +
+    '  owner:\n' +
+    '    user: [[GLOBAL:OWNER]]\n' +
+    '  clusterRef:\n' +
+    '    cluster: loft-cluster\n' +
+    '  templateRef:\n' +
+    '    name: fleet-observability-tenant\n' +
+    '  # Pass every template parameter when using the management API.\n' +
+    '  parameters: |\n' +
+    '    connector: fleet-observability\n' +
+    '    platformNamespace: vcluster-platform\n' +
+    '    argoConnector: [[GLOBAL:ARGO_CONNECTOR]]\n' +
+    '    gpu: "false"'}
+/>
+
+```bash
+kubectl apply -f fleet-demo.yaml
+kubectl get stackinstances -n p-default
+```
+
+The platform creates a StackInstance for the cluster.
+Credential delivery creates the `metrics-writer` Secret in the cluster's `observability` namespace.
+The collector reads its endpoint, token, and certificate authority. You don't create an access key manually.
+
+</Step>
+</Flow>
+
+## Verify fleet metrics
+
+In the management API, check the cluster's generated StackInstance.
+Both its phase and its `collector` task must report `Healthy`.
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get stackinstances -n p-default \\\n' +
+    '  -l loft.sh/vcluster-instance-name=[[GLOBAL:CLUSTER_NAME]] \\\n' +
+    '  -o jsonpath=\'{range .items[*]}{.metadata.name}{"\\t"}{.status.phase}{"\\n"}{range .status.tasks[*]}{.name}{"\\t"}{.phase}{"\\t"}{.message}{"\\n"}{end}{end}\''}
+/>
+
+Open Grafana at your platform URL with `/grafana/` appended, for example `https://platform.example.com/grafana/`.
+Sign in with your platform account.
+On your first visit, the platform asks you to grant Grafana access to your account. Approve it to continue to Grafana.
+Open the Fleet Observability dashboard, and confirm that it lists the new cluster and shows recent metrics.
+For an API check, [create a scoped reader key](./configure-metrics-access.mdx#create-a-reader-key) and [query the gateway](./query-fleet-metrics.mdx).
+A non-empty result for `up` confirms that metrics reached the backend.
+
+For missing data or failed tasks, see [Observability troubleshooting](./troubleshooting.mdx) and [Troubleshoot Stacks](../../tenants/troubleshoot/stacks.mdx).
+
+## Enroll existing clusters
+
+Add the enrollment settings from the top of this page to your cluster template's `helmRelease.values`.
+Then sync existing clusters by setting `spec.templateRef.syncOnce: true` on each VirtualClusterInstance.
+New clusters created from the template receive the configuration at creation.
+
+For a cluster with inline values, add the enrollment settings to its `vcluster.yaml` and apply the updated configuration.
+Observability and Argo CD must both be enabled. Installing a collector Stack alone doesn't enable credential delivery.
+
+Use `serviceType: ClusterIP` only when every enrolled cluster uses shared nodes on the local control plane cluster.
+Those clusters also need the [gateway DNS mapping](./quickstart.mdx#3-turn-on-the-observability-integration).
+The bundled `fleet-observability-tenant` template includes that mapping.
+
+## Configure GPU observability
+
+Use `fleet-observability-gpu-cluster` on clusters with NVIDIA GPU nodes and no existing GPU Operator.
+The GPU Stack installs and owns its own GPU Operator.
+If another installation already manages the GPU Operator, use `fleet-observability-cluster` instead.
+Otherwise the GPU Stack starts a second operator against the same GPUs.
+To run the GPU Stack next to the Run:ai Stack, follow the upstream [Run:ai pairing guide](https://github.com/loft-sh/vcluster-stacks/blob/main/certified-stacks/fleet-observability/README.md#next-to-the-runai-stack).
+The GPU Stack waits for schedulable GPUs before completing its readiness tasks.
+GPU nodes need access to `nvcr.io`, `ghcr.io`, Docker Hub, and the Prometheus Community chart repository.
+
+Review these settings before enrollment. Set overrides under `deploy.stacks[].parameters` in your cluster template.
+
+| Parameter | Default | When to change it |
+| --- | --- | --- |
+| `driverPreinstalled` | `false` | Set `"true"` when the node image already installs the NVIDIA driver. |
+| `tenantMonitoring` | `true` | Installs Prometheus, Grafana, and GPU alert rules in `monitoring`. Set `"false"` when another installation owns monitoring there. This also skips the bundled GPU alert rules. |
+| `healthChecks` | `true` | Runs weekly diagnostics, NCCL tests, and GPU burn tests on idle nodes. Set `"false"` to disable active testing. |
+| `cordonOnFailure` | `true` | Cordons nodes that fail an active check. Set `"false"` to record results without cordoning. |
+| `profilingForAllUsers` | `false` | Keep disabled unless all users on the node can safely access GPU performance counters. |
+
+Weekly checks run on Sunday at 03:00 by default. Set `healthCheckSchedule` to a cron expression to change it. GPU burn tests place full load on each tested node for 300 seconds.
+They skip busy or cordoned nodes. Repair failed nodes before uncordoning them.
+Enabling profiling for all users exposes performance counters across users and reloads an operator-managed driver, restarting GPU workloads.
+It has no effect with `driverPreinstalled: "true"`.
+
+GPU alerts run per cluster. Set an alert receiver to send notifications externally. Without receiver credentials, alerts stay in that cluster's Alertmanager and Grafana.
+The fleet Grafana doesn't evaluate fleet-wide alert rules.
+This Stack doesn't install NVSentinel. For passive GPU fault detection and remediation, see [NVSentinel](./nvsentinel-gpu-observability.mdx).
+
+See the [upstream Stack guide](https://github.com/loft-sh/vcluster-stacks/blob/main/certified-stacks/fleet-observability/README.md) for alert receivers, GPU checks, burn-in, and all parameters.
+
+## Maintain the deployment
+
+StackInstances use template defaults for parameters they don't override.
+Explicit parameter values stay pinned when the template's defaults change.
+Changing a cluster template doesn't update existing clusters until you sync them.
+For a customized StackTemplate, [create a separate copy](../../tenants/templates/certified-stacks.mdx#customize-a-certified-stack).
+
+If the gateway address or certificate authority changes, restart both collectors in each enrolled cluster after the delivered Secret updates.
+Connect to that cluster's Kubernetes API first:
+
+```bash
+kubectl -n observability rollout restart daemonset/otel-daemon-agent deployment/otel-deploy
+```
+
+## Remove the deployment
+
+Each enrolled cluster has its own collector StackInstance, which the platform generates from the cluster's configuration.
+The host StackInstance is separate. You created it in the **Install the host Stack** step of the [installation workflow](#install-the-fleet-backend-and-enroll-a-cluster), and you delete it yourself.
+
+Remove every cluster's collector Stack before you remove the host Stack.
+If a cluster pairs the GPU Stack with the Run:ai Stack, remove the Run:ai Stack first.
+Use one of these methods for each cluster:
+
+- **Template-managed cluster:** In the cluster template, remove the `deploy.stacks` entry and disable `integrations.observability`. Then sync the affected clusters.
+- **Cluster with inline values:** Make the same changes in the cluster's `vcluster.yaml` and apply the updated configuration.
+- **Cluster you no longer need:** Delete the cluster. The platform also removes its collector StackInstance.
+
+:::warning Back up metrics before host removal
+Removing the host Stack stops fleet ingestion and removes its gateway and Grafana applications.
+Back up historical metrics before removal and verify the backend volume's retention settings.
+The bundled backend retains its Prometheus PersistentVolumeClaim when its Argo CD application is deleted.
+`prunePolicy: Retain` controls tasks removed by template updates. It doesn't protect applications when you delete the StackInstance.
+:::
+
+After confirming that no clusters still use the connector, connect to the management API and delete the host StackInstance:
+
+```bash
+vcluster platform connect management
+kubectl delete stackinstance fleet-observability -n p-default
+```
+
+If a cluster still enables `integrations.observability` with this connector, the platform holds the deletion.
+The StackInstance stays in the `Deleting` phase while its tasks still report `Healthy`.
+Read the `fleet-observability-connector-removal-check` Job log in `vcluster-platform` to find the enrolled clusters, then remove them as described above.
+
+GPU namespaces and some bootstrap resources can remain after removal.
+Inspect retained resources before reinstalling. See the upstream [removal guide](https://github.com/loft-sh/vcluster-stacks/blob/main/certified-stacks/fleet-observability/README.md#remove).
