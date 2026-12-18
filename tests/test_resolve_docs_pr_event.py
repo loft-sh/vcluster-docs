@@ -209,6 +209,14 @@ def test_port_signal_action_and_label_are_preserved(action, label, labels, expec
         assert event['label'] == {'name': label}
 
 
+def test_ready_for_review_signal_is_preserved():
+    api = FakeAPI()
+    api.run['display_title'] = 'docs-pr-event:"ready_for_review":""'
+    event, *_ = r.resolve(api, payload(), SOURCE)
+    assert event['action'] == 'ready_for_review'
+    assert 'label' not in event
+
+
 def test_unrelated_or_removed_label_signal_is_ineligible():
     api = FakeAPI()
     api.pr.update(merged=True, merge_commit_sha=A, labels=[{'name': 'backport-v0.38'}])
