@@ -1,0 +1,244 @@
+---
+title: Give tenants S3 access to their storage
+sidebar_label: Set up S3 access
+sidebar_position: 2.5
+description: Serve each tenant volume on WEKA or VAST as an S3 bucket over the same data, and give tenant admins the endpoint, bucket, and keys to use it.
+toc_max_heading_level: 2
+---
+
+import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
+import PageVariables from '@site/src/components/PageVariables';
+import NavStep from '@site/src/components/NavStep';
+import Button from '@site/src/components/Button';
+import Label from '@site/src/components/Label';
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+:::warning Alpha
+S3 object access is part of the WEKA and VAST storage alpha in vCluster Platform v5.1. Its resources, fields, and behavior can change before general availability.
+:::
+
+A tenant volume can also be an S3 bucket over the same data.
+Applications write through a file mount and read through S3, or the other way around.
+Platform admins turn S3 on for a storage profile, and each new volume from that profile gets a bucket.
+Tenant admins then read the endpoint, bucket, and keys for each volume.
+
+## How it works
+
+- **One bucket per volume.** On WEKA, the bucket sits at the root of the volume's filesystem. On VAST, it's served from the volume's view. The bucket is named after the volume, with the connector's tenant prefix in front, such as `vcp-acme-datasets`.
+- **One S3 identity per tenant per storage system.** The platform creates one S3 user for each tenant on each connector. Its keys work for every bucket the tenant holds on that storage system, and for no other tenant's buckets.
+- **File access comes first.** The bucket has its own condition, `ObjectReady`. A volume stays `Available`, and its file mounts keep working, while S3 isn't ready.
+- **Capacity is the volume's.** The volume's size caps what the bucket holds, and growing the volume grows the bucket.
+
+## Before you begin
+
+This page assumes you have:
+
+- Storage set up for a tenant, as in [Set up WEKA storage](./set-up-weka-storage.mdx) or [Set up VAST storage](./set-up-vast-storage.mdx).
+- On WEKA, the S3 service running on the WEKA cluster. Volumes report `ObjectServiceMissing` until it runs. On VAST, the tenant's VIP pool already serves S3.
+
+Run the `kubectl` commands as a platform admin, against the platform's management API, unless a step says otherwise.
+To get a kubeconfig for it, run `vcluster platform connect management --print`.
+
+<PageVariables
+  CONNECTOR="weka-prod"
+  PROFILE="standard-s3"
+  VOLUME="acme-datasets"
+/>
+
+## 1. Set the S3 endpoint on the connector
+
+The connector's `s3` section names the S3 endpoint that tenants use, and the CA that verifies it.
+Without `caData` in that section, the platform uses the connector's own `caData`.
+
+<Tabs groupId="storage-system">
+<TabItem value="weka" label="WEKA">
+
+WEKA needs the endpoint.
+Volumes report `ObjectEndpointMissing` until it's set.
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl patch connectors.management.loft.sh [[GLOBAL:CONNECTOR]] --type=merge \\\n' +
+    '  -p \'{"spec":{"storage":{"weka":{"s3":{"endpoint":"[[VAR:S3_ENDPOINT:https://s3.example.com:9000]]"}}}}}\''}
+/>
+
+WEKA's stock S3 certificate has no subject alternative name, so an S3 client that verifies the endpoint fails.
+Give the WEKA S3 service a certificate whose names match the endpoint, or put a load balancer or DNS name with such a certificate in front of it.
+Then set that endpoint, and the CA that signed the certificate as `s3.caData`.
+
+</TabItem>
+<TabItem value="vast" label="VAST">
+
+The endpoint is optional on VAST.
+Without it, each tenant's buckets are served at `https://` and the first address of that tenant's VIP pool.
+
+Set the endpoint and its CA when the connector sets `insecureSkipTLSVerify: true` and has no `caData`.
+Otherwise, tenants get an endpoint with no CA to verify it against.
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl patch connectors.management.loft.sh [[GLOBAL:CONNECTOR]] --type=merge \\\n' +
+    '  -p \'{"spec":{"storage":{"vast":{"s3":{"endpoint":"[[VAR:VAST_S3_ENDPOINT:https://s3.vast.example.com]]"}}}}}\''}
+/>
+
+</TabItem>
+</Tabs>
+
+If you manage the connector in the platform UI, under <NavStep>Secrets & Credentials > Connectors</NavStep>, fill in its <Label>S3</Label> section instead.
+
+## 2. Allow S3 on a storage profile
+
+List `s3` next to the profile's file protocol, `posix` on WEKA or `nfs` on VAST.
+The platform refuses `s3` on its own, because the bucket serves the volume's data.
+
+<Tabs groupId="storage-system">
+<TabItem value="weka" label="WEKA">
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="weka-profile-s3.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: StorageProfile\n' +
+    'metadata:\n' +
+    '  name: [[GLOBAL:PROFILE]]\n' +
+    'spec:\n' +
+    '  connectorRef: [[GLOBAL:CONNECTOR]]\n' +
+    '  description: Shared filesystems with S3 access\n' +
+    '  protocols: [posix, s3]\n' +
+    '  weka:\n' +
+    '    filesystem:\n' +
+    '      group_name: default\n' +
+    '      auth_required: false'}
+/>
+
+</TabItem>
+<TabItem value="vast" label="VAST">
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="vast-profile-s3.yaml"
+  code={'apiVersion: management.loft.sh/v1\n' +
+    'kind: StorageProfile\n' +
+    'metadata:\n' +
+    '  name: [[GLOBAL:PROFILE]]\n' +
+    'spec:\n' +
+    '  connectorRef: [[GLOBAL:CONNECTOR]]\n' +
+    '  description: NFS volumes with S3 access\n' +
+    '  protocols: [nfs, s3]\n' +
+    '  vast: {}'}
+/>
+
+</TabItem>
+</Tabs>
+
+```bash
+kubectl apply -f <profile-file>.yaml
+```
+
+If you manage the profile in the platform UI, turn on <Label>Allow S3 bucket access</Label> in its settings instead.
+
+A volume records its protocols from its profile when it's created, and they can't change after that.
+Adding `s3` to a profile gives buckets to new volumes only, so create the volumes that need S3 after this step.
+
+## 3. Create a volume and check its bucket
+
+Create a volume from the profile, as in step 4 of the setup guide for your storage system.
+The bucket name, the tenant prefix followed by the volume name, must be 3 to 63 lowercase letters, digits, or hyphens.
+The platform refuses a volume whose bucket name doesn't fit.
+
+Check that S3 is ready:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get storagevolumes.management.loft.sh [[GLOBAL:VOLUME]] \\\n' +
+    '  -o jsonpath=\'{range .status.conditions[?(@.type=="ObjectReady")]}{.status}{"\\t"}{.reason}{"\\n"}{end}{.status.object}{"\\n"}\''}
+/>
+
+The command prints `True`, then the endpoint and bucket, once the bucket exists and the tenant's S3 user may use it.
+When it prints `False`, see [S3 access isn't ready](./troubleshoot-storage.mdx#s3-access-isnt-ready).
+
+## 4. Give the tenant its keys
+
+:::note
+A tenant admin can do this step.
+:::
+
+A tenant admin reads a volume's endpoint, bucket, and keys from the volume's `credentials` subresource.
+Other tenant users need `get` on both `storagevolumes` and `storagevolumes/credentials`.
+Every read is recorded in the audit log at `Metadata` level, without the keys.
+See [Audit policy](../../administer/configure/platform-configs/audit-policy.mdx#metadata-only-for-storage-volume-s3-keys).
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get --raw /apis/management.loft.sh/v1/storagevolumes/[[GLOBAL:VOLUME]]/credentials'}
+/>
+
+The response holds `endpoint`, `bucket`, `accessKey`, `secretKey`, and `caData`.
+`caData` is empty when the endpoint needs no CA.
+The request fails with a conflict while S3 isn't ready, and is forbidden once the tenant may no longer use the volume's connector.
+
+In the platform UI, go to <NavStep>Bare Metal > Storage</NavStep>, open the volume's actions menu, and click <Label>S3 Cloud Access</Label>.
+Click <Button>Show Access Key and Secret</Button> to show the keys.
+The UI doesn't show the CA, so read `caData` through the API.
+
+## 5. Use the bucket
+
+Any S3-compatible client works, with path-style addressing.
+For example, with the AWS CLI, set path-style addressing once, then list the bucket:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'aws configure set default.s3.addressing_style path\n' +
+    'export AWS_ACCESS_KEY_ID=[[VAR:ACCESS_KEY:<access-key>]]\n' +
+    'export AWS_SECRET_ACCESS_KEY=[[VAR:SECRET_KEY:<secret-key>]]\n' +
+    'aws s3 ls s3://[[VAR:BUCKET:vcp-acme-datasets]]/ \\\n' +
+    '  --endpoint-url [[VAR:S3_ENDPOINT:https://s3.example.com:9000]] \\\n' +
+    '  --ca-bundle s3-ca.pem'}
+/>
+
+Leave out `--ca-bundle` when the endpoint's certificate is publicly trusted.
+
+### On bare metal instances
+
+An instance that mounts a volume with S3 ready also gets its S3 settings at first boot.
+The platform writes `/etc/vcluster-storage/<volume>.s3.env`, readable by root only, with `S3_ENDPOINT`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`.
+When there's a CA, it writes `/etc/vcluster-storage/<volume>.s3-ca.pem` too, and sets `S3_CA_FILE` to its path.
+These files travel in the instance's user data, like the mount credential.
+
+The mount step runs once, so an instance that boots before S3 is ready gets no env file.
+Clusters that attach the volume get no S3 settings in this release. Tenants read the keys through the API or UI.
+
+## Reset a tenant's S3 keys
+
+To issue a tenant new keys, remove them from the tenant's credentials Secret.
+The Secret lives in the platform namespace on the control plane cluster, not in the management API.
+
+Find the Secret's name:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get storagevolumes.management.loft.sh [[GLOBAL:VOLUME]] \\\n' +
+    '  -o jsonpath=\'{.status.credentialsSecret}\''}
+/>
+
+Then, with a kubeconfig for the control plane cluster, remove the secret key:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl patch secret [[VAR:CREDENTIALS_SECRET:<credentials-secret>]] -n [[VAR:PLATFORM_NAMESPACE:vcluster-platform]] \\\n' +
+    '  --type=json -p \'[{"op":"remove","path":"/data/s3SecretKey"}]\''}
+/>
+
+The platform issues new keys within about five minutes.
+The old keys keep working until then.
+Meanwhile, the volume's `ObjectReady` condition reports `WaitingForObjectIdentity`, and reading the keys fails with a conflict.
+On WEKA, only the secret key changes, and the access key ID stays the same. On VAST, both keys change.
+The new keys apply to every bucket the tenant holds on that storage system, so give them to everyone who uses any of those buckets.
+Instances keep the old keys in their env files, so replace instances that use S3.
+
+## Next steps
+
+- [Troubleshoot tenant storage](./troubleshoot-storage.mdx#s3-access-isnt-ready)
+- [WEKA with vCluster Platform](../../integrations/storage/weka.mdx)
+- [VAST with vCluster Platform](../../integrations/storage/vast.mdx)
