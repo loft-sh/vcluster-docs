@@ -120,7 +120,7 @@ Rewritten:
 - **Do Not**: Tenant workload nodes carry a dedicated label and taint.
 - **Do**: Tenant workload nodes have a dedicated label and taint.
 - **Do Not**: The data source carries no password.
-- **Do**: The data source doesn't contain a password.
+- **Do**: The data source contains no password.
 
 Keep "carry" when it is the established technical term for moving data, usually
 networking: a trunk port carries tagged VLAN traffic, a tunnel carries encrypted traffic.
@@ -137,15 +137,18 @@ vale --minAlertLevel suggestion path/to/page.mdx
 
 ## Word Choice: idioms and informal phrases
 
-Some idiomatic phrases make a page read like a blog post instead of documentation. They
-can also confuse readers whose first language isn't English, because the meaning doesn't
-follow from the words. The goal isn't rigid, formal prose. Keep the conversational tone,
-but use the more specific wording when it says the same thing.
+Prefer wording that names the action or relationship precisely. Replace figurative
+expressions when their meaning depends on familiarity with English idioms. Keep
+established technical terms when they are precise for the intended audience. Preserve
+the original meaning when rewriting, and use consistent wording for the same operation.
+Keep the conversational tone.
 
-These phrases are fine. Their meaning is clear and they're common in technical writing:
+These phrases are fine. They're common in technical writing:
 
 - "by hand", as in "you don't create them by hand"
-- "out of the box"
+- "out of the box", when the context makes its meaning clear. Otherwise, name the
+  behavior, such as "works with the default configuration" or "requires no additional
+  configuration", whichever is accurate.
 - "scrape", for collecting metrics
 - "on top of", for adding functionality or constraints to a base, as in "add your own
   policies on top of the defaults"
@@ -157,7 +160,7 @@ Check these phrases and replace them when a more specific one fits:
 | bring your own | use your own, provide your own, use an existing | Use this page to bring your own serving certificate. | Use this page to provide your own serving certificate. |
 | hand out | provide, assign, allocate, give access to | Create one instance per server you want to hand out. | Create one instance per server you want to provide to users. |
 | deliver | send, provide, create, write | Namespace is the namespace the Secret is delivered to. | Namespace is the namespace the Secret is created in. |
-| name the problem | identify, describe, report | The error message names the problem. | The error message identifies the cause. |
+| name the problem | identify, describe, report | The error message names the problem. | The error message identifies the problem. |
 | refuse | reject, deny, block, stop | The proxy refuses server-side apply. | The proxy rejects server-side apply requests. |
 
 Keep "deliver" for moving something from one place to another, such as a webhook that
@@ -168,15 +171,14 @@ and code.
 
 ### Negatives: "verb no noun"
 
-A sentence such as "its scrape job finds no targets" is accurate, but the "no" is easy to
-miss, and the structure reads as idiomatic to some readers. When the contracted negative
-form is also accurate, prefer it. It stands out more, for the same reason the core
-principles prefer contractions.
+Use the negative form that makes the outcome easiest to understand in context.
+Both "its scrape job finds no targets" and "its scrape job doesn't find any targets"
+are acceptable. When a contraction makes the negative easier to notice, prefer it.
 
-- **Do Not**: If you skip a component, such as the optional Fleet Intelligence Agent, its
-  scrape job finds no targets.
-- **Do**: If you skip a component, such as the optional Fleet Intelligence Agent, its
-  scrape job doesn't find any targets.
+- **Alternative**: If you skip a component, such as the optional Fleet Intelligence Agent,
+  its scrape job finds no targets.
+- **Prefer when clearer**: If you skip a component, such as the optional Fleet Intelligence
+  Agent, its scrape job doesn't find any targets.
 
 Keep "no" when the alternative is awkward or changes the meaning, as in "the setting has
 no effect" or a quoted error message such as `has no synced host object`.
