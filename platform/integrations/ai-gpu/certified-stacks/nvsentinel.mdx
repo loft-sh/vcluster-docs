@@ -7,7 +7,7 @@ description: Install NVIDIA NVSentinel with the certified NVSentinel Stack, whic
 
 import InterpolatedCodeBlock from "@site/src/components/InterpolatedCodeBlock";
 
-[NVSentinel](https://github.com/NVIDIA/NVSentinel) is NVIDIA's open source service for GPU fault handling in Kubernetes. It watches GPU health through DCGM and the kernel log, and acts on the faults it finds.
+[NVSentinel](https://github.com/NVIDIA/NVSentinel) is NVIDIA's open source service for GPU fault handling in Kubernetes. It watches GPU health through DCGM and the kernel log, and acts on the faults it detects.
 
 vCluster Platform v5.1 and later bundle the `nvsentinel` StackTemplate, listed as **NVIDIA NVSentinel**. It installs NVSentinel into a cluster that already runs the NVIDIA GPU Operator. Unlike the [NVSentinel Argo CD template](../../../fleet-operations/observability/nvsentinel-gpu-observability.mdx), the Stack cordons a faulty GPU node by default.
 
@@ -21,7 +21,7 @@ Cordoning is the only action that's on by default. Each further step is a separa
 | --- | --- | --- | --- |
 | Cordon | `cordon` | `true` | Marks the faulty node unschedulable. `false` runs monitoring only. |
 | Drain | `drain` | `false` | Evicts pods from a node that NVSentinel cordoned. Needs `cordon`. |
-| Remediate | `remediation` | `none` | `reboot` reboots a drained node. `gpu-reset` resets the faulty GPU, and falls back to a reboot. Needs `cordon` and `drain`. |
+| Remediate | `remediation` | `none` | `reboot` reboots a drained node. `gpu-reset` resets the faulty GPU, and falls back to a reboot. Needs both `cordon` and `drain` enabled. |
 
 NVSentinel never replaces a node. Recovering a node that stays faulty is left to you.
 
@@ -131,6 +131,8 @@ Watch the StackInstance until its phase and every task report `Healthy`:
   language="bash"
 />
 
+On a first install, the `nvsentinel` task can report `Failed`, and the StackInstance `Degraded`, for about two minutes while the NVSentinel pods start. Both turn `Healthy` on their own.
+
 Then connect to the cluster, and check that the NVSentinel pods are running and that DCGM is reachable:
 
 <InterpolatedCodeBlock
@@ -159,22 +161,30 @@ To move to the Stack:
    kubectl get nodes -l dgxc.nvidia.com/nvsentinel-state
    ```
 
-   Uncordon each listed node after its fault clears, as described in [Turn fault handling off](https://github.com/loft-sh/vcluster-stacks/blob/v1.4.0/certified-stacks/nvsentinel/README.md#turn-fault-handling-off).
+   NVSentinel also sets this label in dry-run mode, so a listed node isn't necessarily cordoned. After each node's fault clears, uncordon it if it's cordoned, and remove NVSentinel's label and annotations, as described in [Turn fault handling off](https://github.com/loft-sh/vcluster-stacks/blob/v1.4.0/certified-stacks/nvsentinel/README.md#turn-fault-handling-off).
 
-2. Delete the NVSentinel `ArgoCDApplication`, and wait until Argo CD prunes its workloads.
-3. Delete the MongoDB PVCs that the uninstall retains, so the Stack's MongoDB store starts with fresh volumes. This discards NVSentinel's health-event history.
+2. Delete the NVSentinel `ArgoCDApplication`, and wait until no pods remain in the `nvsentinel` namespace. Argo CD prunes the workloads after the application is gone, which takes a minute or two.
+3. If the Argo CD application had Fault Quarantine on, delete the state it leaves behind. The template's MongoDB store runs three replicas and the Stack's runs one, so give the Stack fresh volumes rather than reuse the old ones. Delete the `circuit-breaker` ConfigMap too, because fault quarantine reads it at startup, and a breaker the old installation tripped would carry over. This discards NVSentinel's health-event history.
 
    ```bash
    kubectl delete pvc -n nvsentinel datadir-mongodb-0 datadir-mongodb-1 datadir-mongodb-2
+   kubectl delete configmap -n nvsentinel circuit-breaker
    ```
+
+   Without Fault Quarantine, the application has no MongoDB store, and these commands return `NotFound`.
 
 4. [Install the Stack](#install-nvsentinel).
 
 ## Turn fault handling off or remove the Stack
 
-Setting `cordon` to `false`, or deleting the StackInstance, doesn't release nodes that NVSentinel has quarantined at that moment. Check for them with `kubectl get nodes -l dgxc.nvidia.com/nvsentinel-state` first, and uncordon each node after its fault clears.
+Setting `cordon` to `false`, or deleting the StackInstance, doesn't release nodes that NVSentinel has quarantined at that moment. Check for them with `kubectl get nodes -l dgxc.nvidia.com/nvsentinel-state` first. After each node's fault clears, uncordon it if it's cordoned, and remove NVSentinel's label and annotations.
 
-Deleting the StackInstance removes NVSentinel and the Stack's helper tasks. The `nvsentinel` and `nvsentinel-stack` namespaces and the MongoDB PVCs remain. The GPU Operator isn't touched.
+Deleting the StackInstance removes NVSentinel and the Stack's helper tasks. Argo CD removes the NVSentinel workloads after the StackInstance is gone, so wait until no pods remain in the `nvsentinel` namespace before you install again. The GPU Operator isn't touched. These remain:
+
+- The `nvsentinel` and `nvsentinel-stack` namespaces.
+- The MongoDB PVCs, and the `circuit-breaker` and `resume-control` ConfigMaps in `nvsentinel`. Argo CD doesn't manage the ConfigMaps, so it doesn't delete them.
+- Failed `discover` Jobs in `nvsentinel-stack`.
+- NVSentinel's node conditions and labeler labels on the GPU nodes.
 
 For the full cleanup steps, including Slurm nodes and open drain requests, see [Turn fault handling off](https://github.com/loft-sh/vcluster-stacks/blob/v1.4.0/certified-stacks/nvsentinel/README.md#turn-fault-handling-off) in the Stack guide.
 
@@ -182,13 +192,14 @@ For the full cleanup steps, including Slurm nodes and open drain requests, see [
 
 | Symptom | Cause | Resolution |
 | --- | --- | --- |
-| The `discover` task fails with `Install cert-manager, or set cordon to false` | `cordon` is on and the cluster has no cert-manager. | Install cert-manager, or set `cordon` to `"false"` for monitoring only. Platform retries the task, so it passes once the cause is fixed. |
+| The `discover` task fails with `Install cert-manager, or set cordon to false` | `cordon` is on and the cluster has no cert-manager. | Install cert-manager, or set `cordon` to `"false"` for monitoring only. |
 | The `discover` task fails with `has dcgm.enabled=false` | The GPU Operator runs without its DCGM host engine. | Set `dcgm.enabled=true` on the GPU Operator, or set `dcgmHost` to a DCGM that you run. |
 | The `discover` task fails with `there is no GPU Operator to follow` | `gpuDriverMode` is `auto`, and the GPU Operator isn't installed yet. | Install the GPU Operator first, or set `gpuDriverMode` to the mode it will run in. |
 | NVSentinel stays unhealthy, and the `mongodb` PVCs are `Pending` | The cluster has no default StorageClass. | Set a default StorageClass, or set `mongodbStorageClass` before the first install. |
+| The `discover` pod in `nvsentinel-stack` stays `Pending`, with no error | No node matches `cpuNodeSelector`. | Label the CPU nodes, or correct the selector. |
 | Faulty nodes stay cordoned after the fault clears, and no new nodes are cordoned | The circuit breaker tripped. | Find the cause, then reset the breaker as described in [Reset the circuit breaker](https://github.com/loft-sh/vcluster-stacks/blob/v1.4.0/certified-stacks/nvsentinel/README.md#reset-the-circuit-breaker). |
 
-For the reason behind a failed task, read the Job log in the `nvsentinel-stack` namespace of the cluster. For general Stack failures, see [Troubleshoot Stacks](../../../tenants/troubleshoot/stacks.mdx).
+For the reason behind a failed task, read the Job log in the `nvsentinel-stack` namespace of the cluster. Platform runs a failed task up to four times, a minute apart, so a task passes on its own if you fix the cause in that window. After the last attempt, change a parameter that reaches `discover`, such as `gpuDriverMode`, to run it again. For general Stack failures, see [Troubleshoot Stacks](../../../tenants/troubleshoot/stacks.mdx).
 
 ## Next steps
 
