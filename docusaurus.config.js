@@ -384,7 +384,7 @@ const config = {
             badge: true,
           },
           "4.10.0": {
-            label: "v4.10",
+            label: "v4.10 (EOS)",
             banner: "none",
             badge: true,
           },
