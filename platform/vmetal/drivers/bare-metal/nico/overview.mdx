@@ -561,7 +561,6 @@ See NVIDIA's [image-based operating system guidance](https://docs.nvidia.com/inf
     'spec:\n' +
     '  displayName: Ubuntu for NICo\n' +
     '  properties:\n' +
-    '    machines.vcluster.com/os-image-type: nico\n' +
     '    nico.vcluster.com/os-image-url: "[[VAR:IMAGE_URL:https://images.example.com/ubuntu-nico.img]]"\n' +
     '    nico.vcluster.com/os-image-sha: "[[VAR:IMAGE_SHA:REPLACE_WITH_IMAGE_SHA]]"\n' +
     '    nico.vcluster.com/os-image-disk: "[[VAR:IMAGE_DISK:/dev/nvme0n1]]"\n' +
@@ -578,20 +577,17 @@ kubectl apply -f nico-os-image.yaml
 
 | OSImage property | Purpose |
 | --- | --- |
-| `machines.vcluster.com/os-image-type` | Set to `nico` for image filtering in the UI. |
 | `nico.vcluster.com/os-image-url` | Download URL for an image-based NICo operating system. Required unless the image was [uploaded to the platform](../../../images/os-images.mdx), which supplies the URL and checksum itself. |
 | `nico.vcluster.com/os-image-sha` | Image checksum, as a hexadecimal digest with no prefix or separators. Required unless the image was uploaded to the platform. The driver passes it to NICo unchanged. |
 | `nico.vcluster.com/os-image-disk` | Whole-disk target for installation. If omitted, NICo selects the disk. |
 | `nico.vcluster.com/os-image-rootfs-id` | Root filesystem UUID. Use an identifier that matches the image. |
 | `nico.vcluster.com/os-image-rootfs-label` | Root filesystem label, as an alternative to its UUID. |
-| `nico.vcluster.com/os-image-id` | Reference an existing NICo operating system instead of creating one from an image URL. |
 
-NICo image-based operating systems require exactly one of the root filesystem UUID and label.
+NICo image-based operating systems require either the root filesystem UUID or its label, not both.
 The platform checks these settings when a claim that boots from the OSImage is created or changes its image.
-It rejects the claim if the image URL is missing, the checksum isn't hexadecimal, or the root filesystem UUID and label aren't set exactly once.
+It rejects the claim if the image URL is missing, the checksum isn't hexadecimal, or the root filesystem UUID and label are both set or both missing.
 An uploaded image supplies its own URL and checksum, so it needs only the root filesystem setting.
-Don't set `os-image-url`, `os-image-sha`, or `os-image-id` on an uploaded image. The platform rejects an uploaded OSImage that carries them.
-The check is skipped when `nico.vcluster.com/os-image-id` is set on the image.
+Don't set `nico.vcluster.com/os-image-url` or `nico.vcluster.com/os-image-sha` on an uploaded image. The platform rejects an uploaded OSImage that sets either property.
 Refer to the [NICo operating system API](https://docs.nvidia.com/infra-controller/rest-api-reference/api-reference/operating-system/create-operating-system) for image field requirements.
 
 For an image-based definition, the driver creates or finds `vcluster-<OSImage name>` in the consuming NICo tenant at first use.
@@ -599,13 +595,26 @@ It waits for that operating system to become ready.
 It enables user data overrides so each instance can receive its bootstrap configuration.
 Use a new OSImage name for a new image version. Editing the image URL doesn't update an existing NICo operating system.
 
-### Use an existing NICo operating system
+### Replace a NICo operating system ID
 
-Set `nico.vcluster.com/os-image-id` in the OSImage properties, and reference that OSImage with `vcluster.com/os-image`.
-The driver reads the ID only from the OSImage. It ignores the property on a node provider, node type, or network environment, and a `NodeClaim` that sets it is rejected. An instance without an OSImage reference fails with the reason `InvalidConfiguration`.
-The existing operating system must be usable by the target NICo tenant at the configured site.
-Verify its readiness, image settings, and `allowOverride: true` in NICo.
-The direct ID path doesn't configure those settings for you.
+Before Platform v5.1, an OSImage could point at an existing NICo operating system with `nico.vcluster.com/os-image-id`.
+That property is removed. The driver always creates the NICo operating system from the image.
+
+The OSImage API refuses `os-image-id`, so you can't edit an image that still carries it until you remove the key.
+Nothing migrates the image for you.
+If the image has `os-image-id` but no `os-image-url`, the platform rejects new claims that use it.
+A claim still waiting to provision when you upgrade reports `os image <name> missing nico.vcluster.com/os-image-url`.
+
+To convert the image, update it once with these changes:
+
+1. Set `nico.vcluster.com/os-image-url` and `nico.vcluster.com/os-image-sha` to the download URL and checksum of the image behind the existing NICo operating system.
+2. Set either `nico.vcluster.com/os-image-rootfs-id` or `nico.vcluster.com/os-image-rootfs-label`, not both. If the operating system targeted a specific disk, set `nico.vcluster.com/os-image-disk` as well.
+3. Remove `nico.vcluster.com/os-image-id`.
+
+Claims that were waiting on the image retry and are then provisioned with the converted image. You don't need to recreate them.
+
+The platform never managed the operating system that the ID referenced, so it doesn't delete it.
+If nothing else uses it, remove it in NICo yourself.
 
 ### Phone home, user data, and SSH
 
@@ -647,7 +656,6 @@ Deleting a Kubernetes resource can start a destructive, asynchronous NICo operat
 | Existing tenant IP block, account relationship, or external allocation | Not deleted as a platform-owned resource. |
 | NICo tenant organization | Not deleted by the integration. |
 | NICo operating system created from an OSImage | Retained after instance deletion. Deleting the OSImage or the NodeProvider deletes the `vcluster-<OSImage name>` operating system once no NodeClaim references it. |
-| NICo operating system referenced by `os-image-id` | Not deleted by the integration. |
 
 For Auto Nodes, remove the pool or cluster first so it stops maintaining its NodeClaims.
 Then wait for those instances to deprovision before removing the environment.
@@ -690,8 +698,9 @@ Correlate controller messages with NICo REST and site logs using the recorded in
 | FLAT network can't provision | Configure a valid `siteIPBlockID` with space for the site access allocation. FLAT still needs a VPC and allocation-based site access. |
 | Visible network missing from instance selector | Check that one of the project's allowed node types, or a Machine assigned to the project's Tenant, uses the network's provider. Then check the project's Tenant, assignment, and `Project.spec.allowedNetworkEnvironments`. Network readiness is checked during provisioning, not used to filter this selector. |
 | Claim rejected with `os image "<name>" must set ...` | The OSImage is missing a setting NICo needs to boot it. Set the property the message names on the OSImage. See [Prepare an operating system image](#prepare-an-operating-system-image). |
+| Provisioning reports `os image <name> missing nico.vcluster.com/os-image-url` | The OSImage still uses the removed `os-image-id` property, or has no image URL. See [Replace a NICo operating system ID](#replace-a-nico-operating-system-id). |
 | Instance remains pending after boot | Check OS readiness, image reachability, that the root filesystem UUID or label matches the image, user data override permission, and the NICo phone-home path. |
-| Existing OS rejects user data | Verify `allowOverride: true`. This is especially important when selecting a NICo operating system ID directly. |
+| Existing OS rejects user data | Verify `allowOverride: true`. |
 | NICo instance is ready but the node has not joined | Check bootstrap logs on the host, private node prerequisites, control plane or VPN connectivity, DNS, and the cluster's node status. |
 | Launch fails at NICo | Verify that the tenant account has the targeted-instance-creation capability. For a pinned claim, also verify the Machine name and provider, and that it's available and unclaimed. A Machine in the `Deprovisioning` phase becomes available once NICo finishes cleaning it. |
 | Claim fails with `InsufficientCapacity` | No matching Machine became available within the provisioning wait. Check the capacity row above. |
@@ -709,4 +718,3 @@ Correlate controller messages with NICo REST and site logs using the recorded in
 - No automatic parent IP block creation. Supply an existing block with `siteIPBlockID`.
 - Machine power state comes from NICo host BMC health alerts and can lag by a few minutes. The platform can't power machines on or off through NICo. Use NICo for hardware power management.
 - Changes to an OSImage don't reimage running instances. Use a new image definition and replace the affected instances.
-- NICo operating systems referenced directly by `os-image-id` require separate cleanup in NICo.
