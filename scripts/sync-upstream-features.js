@@ -9,6 +9,7 @@
  *
  * This script MERGES upstream data with local files:
  * - Adds new features using ui.description / ui.docsLink, with legacy top-level fallbacks
+ * - Holds back new features that no upstream plan includes yet, until a plan adds them
  * - Updates tier assignments to match upstream plans
  * - Filters features retired in the curated DEPRECATED_FEATURES set and warns about local entries
  * - Preserves local-only metadata (categories, docs_url overrides)
@@ -141,10 +142,19 @@ function main() {
     // Track changes
     const changes = {
       featuresAdded: [],
+      featuresPending: [],
       featuresDeprecated: [],
       tiersUpdated: [],
       validationErrors: [],
     };
+
+    const tiers = ['free', 'dev', 'prod', 'scale'];
+    const allUpstreamPlanIds = new Set();
+    for (const t of tiers) {
+      for (const id of (upstreamPlans[t] || [])) {
+        allUpstreamPlanIds.add(id);
+      }
+    }
 
     // Check for new features in upstream that aren't in local
     console.log('Checking for new/deprecated features...');
@@ -154,6 +164,15 @@ function main() {
       if (DEPRECATED_FEATURES.has(upstream.name)) continue;
 
       if (!localFeatureIds.has(upstream.name)) {
+        // admin-apis often defines a feature releases before loft-sh/plans
+        // assigns it. Importing it then fails the orphan check in
+        // validate-feature-tables, so wait until a plan includes it.
+        if (!allUpstreamPlanIds.has(upstream.name)) {
+          changes.featuresPending.push(upstream.name);
+          console.log(`  [PENDING] ${upstream.name}: not in any upstream plan yet, skipped`);
+          continue;
+        }
+
         changes.featuresAdded.push(upstream.name);
         if (isVerbose) {
           console.log(`  [NEW] ${upstream.name}: ${upstream.displayName || upstream.name}`);
@@ -198,7 +217,6 @@ function main() {
 
     // Update tier assignments in products.yaml
     console.log('Updating tier assignments...');
-    const tiers = ['free', 'dev', 'prod', 'scale'];
 
     for (const tier of tiers) {
       const upstreamFeatureIds = upstreamPlans[tier] || [];
@@ -225,12 +243,6 @@ function main() {
       // Some features exist in upstream definitions but have no plan assignment
       // upstream (e.g. platform-external-db). The docs repo manages their
       // plan assignments locally — don't remove them during sync.
-      const allUpstreamPlanIds = new Set();
-      for (const t of tiers) {
-        for (const id of (upstreamPlans[t] || [])) {
-          allUpstreamPlanIds.add(id);
-        }
-      }
       const localOnlyFeatures = localTierFeatures.filter(f =>
         !allUpstreamPlanIds.has(f) && !DEPRECATED_FEATURES.has(f));
       if (localOnlyFeatures.length > 0 && isVerbose) {

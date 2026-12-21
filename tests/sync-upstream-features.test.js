@@ -48,7 +48,8 @@ function succeeds(result) {
 test('new features prefer nested UI metadata, trim descriptions, and make vcluster URLs relative', t => {
   const f = fixture(t, { upstream: [{ name: 'new-feature', displayName: 'New feature',
     description: 'Legacy description', docsLink: 'https://example.com/legacy',
-    ui: { description: '  Nested description\n', docsLink: 'https://www.vcluster.com/docs/new#setup' } }] });
+    ui: { description: '  Nested description\n', docsLink: 'https://www.vcluster.com/docs/new#setup' } }],
+    plans: { scale: ['new-feature'] } });
   succeeds(f.run());
   assert.deepEqual(f.read()[0].features, { 'new-feature': {
     name: 'New feature', description: 'Nested description', docs_url: '/docs/new#setup',
@@ -63,7 +64,7 @@ test('legacy and per-field fallbacks handle null, empty, and missing optional me
     { name: 'null-ui', description: ' Fallback ', docsLink: '/docs/fallback', ui: { description: null, docsLink: null } },
     { name: 'empty-ui', description: 'Unused', docsLink: '/unused', ui: { description: '', docsLink: '' } },
     { name: 'bare' },
-  ] });
+  ], plans: { scale: ['legacy', 'partial', 'docs-only', 'null-ui', 'empty-ui', 'bare'] } });
   succeeds(f.run());
   assert.deepEqual(f.read()[0].features, {
     legacy: { name: 'legacy', description: 'Legacy', docs_url: 'https://example.com/docs' },
@@ -95,6 +96,25 @@ test('curated retired IDs are skipped in new definitions, upstream tiers, and lo
   assert.deepEqual(features.features, { current: { name: 'current' }, devpod: { name: 'Existing retired metadata' } });
   assert.deepEqual(products.products.free.features, ['current']);
   assert.deepEqual(products.products.prod.features, []);
+});
+
+test('new features no upstream plan includes are held back until a plan adds them', t => {
+  const f = fixture(t, { upstream: [{ name: 'planned' }, { name: 'unplanned', displayName: 'Unplanned' }],
+    plans: { prod: ['planned'] } });
+  const result = f.run();
+  succeeds(result);
+  assert.match(result.stdout, /\[PENDING\] unplanned/);
+  const [features, products] = f.read();
+  assert.deepEqual(features.features, { planned: { name: 'planned' } });
+  assert.deepEqual(products.products.prod.features, ['planned']);
+
+  const onlyPending = fixture(t, { upstream: [{ name: 'existing' }, { name: 'unplanned' }],
+    features: { existing: { name: 'Local' } }, assignments: { scale: ['existing'] } });
+  const before = onlyPending.bytes();
+  const dryRun = onlyPending.run('--dry-run');
+  succeeds(dryRun);
+  assert.match(dryRun.stdout, /\[PENDING\] unplanned/);
+  assert.deepEqual(onlyPending.bytes(), before);
 });
 
 test('dry-run leaves bytes unchanged and reports drift with exit 1 or sync with exit 0', t => {
