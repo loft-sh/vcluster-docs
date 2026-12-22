@@ -19,23 +19,25 @@ instead.
 
 :::warning Doesn't apply to embedded CoreDNS
 This page covers the separate CoreDNS deployment type
-(`controlPlane.coredns.embedded: false`, the default). Neither approach below
-works with `controlPlane.coredns.embedded: true`: there's no `coredns`
-Deployment to scale, and `controlPlane.coredns.deployment.replicas` is
-silently ignored. See
+(`controlPlane.coredns.embedded: false`, the default). None of the approaches
+below work with `controlPlane.coredns.embedded: true`, because there's no
+`coredns` Deployment to scale. `controlPlane.coredns.deployment.replicas` is
+silently ignored, and enabling autoscaling fails configuration validation. See
 [Why embedded CoreDNS can't scale the same way](../../understand/coredns-bottlenecks.mdx#why-embedded-coredns-cant-scale-the-same-way)
 for why, and for the options available instead.
 :::
 
 ## Scale CoreDNS
 
-Scale CoreDNS by either increasing the replica count or by running an
-autoscaler. Which one to reach for depends on how stable your node count is:
+How you scale CoreDNS depends on how stable your node count is:
 
-- **Fixed or slow-changing node count** — increase the replica count directly.
-  It's simpler to reason about and doesn't add an extra component to operate.
-- **Node count that changes over time**, such as autoscaling GPU node pools —
-  run a node-proportional autoscaler so replica count tracks it automatically.
+- **Fixed or slow-changing node count.** Increase the replica count directly.
+  It's simpler to reason about.
+- **Node count that changes over time**, such as autoscaling GPU node pools.
+  On v0.37.8 or later, use built-in autoscaling. It tracks the node count
+  without an extra component to operate.
+- **Earlier v0.37 patches, or your own scaling policy.** Run an external
+  autoscaler.
 
 ### Increase the replica count
 
@@ -50,14 +52,47 @@ controlPlane:
 ```
 
 vCluster re-applies the CoreDNS Deployment every time the control plane pod
-starts, reconciling it against `vcluster.yaml` the same way `kubectl apply`
-reconciles a manifest against a live object. `replicas`, and any other
+starts. Without autoscaling, it reconciles the Deployment against
+`vcluster.yaml` the same way `kubectl apply` reconciles a manifest against a live object. `replicas`, and any other
 CoreDNS setting, converges to whatever `vcluster.yaml` specifies rather than
 to a value set by a direct edit. Set `replicas` in `vcluster.yaml` to the
 floor you want instead of scaling the Deployment directly. See
 [Configuration Persistence](../../configure/vcluster-yaml/control-plane/components/coredns.mdx#deploy-separate-coredns) for details.
 
-### Run a node-proportional autoscaler
+### Use built-in autoscaling
+
+Starting in [v0.37.8](../../reference/release-notes.mdx#0378), vCluster can
+scale the CoreDNS Deployment with the number of nodes in the cluster:
+
+```yaml title="vcluster.yaml"
+controlPlane:
+  coredns:
+    deployment:
+      autoscaling:
+        enabled: true
+        mode: Nodes
+        # Defaults, shown for reference
+        nodesPerReplica: 16
+        minReplicas: 2
+        maxReplicas: 100
+```
+
+vCluster runs one replica for every `nodesPerReplica` nodes, rounded up, within
+the minimum and maximum. A cluster with fewer than two nodes runs one replica.
+In this mode, vCluster ignores `controlPlane.coredns.deployment.replicas` and
+reverts replica counts set by anything else.
+
+You can't combine autoscaling with
+`controlPlane.coredns.overwriteManifests`. Configuration validation rejects it.
+
+After the control plane restarts with the new configuration, check the replica
+count from inside the cluster:
+
+```bash
+kubectl get deployment coredns --namespace kube-system
+```
+
+### Run an external autoscaler {#run-a-node-proportional-autoscaler}
 
 For tenant clusters where node count changes over time, such as
 autoscaling GPU node pools, keep the CoreDNS replica count proportional to
@@ -65,8 +100,21 @@ node count. Don't rely on a fixed value. Start from upstream CoreDNS's own
 [cluster-proportional-autoscaler](https://github.com/kubernetes-sigs/cluster-proportional-autoscaler)
 convention of one replica per 16 nodes, then tighten it against your own
 measured query volume. One deployment on a small number of very large
-bare-metal GPU nodes tightened its ratio to 1:8. Its per-node core count was
+bare metal GPU nodes tightened its ratio to 1:8. Its per-node core count was
 high enough that core-based scaling alone under-provisioned.
+
+On v0.37.8 or later, set the autoscaling mode to `External` so vCluster keeps
+the replica count that your autoscaler sets. Otherwise, vCluster resets the
+count to `replicas` each time the control plane pod starts.
+
+```yaml title="vcluster.yaml"
+controlPlane:
+  coredns:
+    deployment:
+      autoscaling:
+        enabled: true
+        mode: External
+```
 
 The `coredns` Deployment in `kube-system` is a native object
 inside the tenant cluster, not a synced mirror of something on the control
@@ -194,12 +242,16 @@ is `true`. With the default `sync.fromHost.nodes.enabled: false`, the tenant
 cluster's API server only synthesizes Node objects for nodes actually running
 tenant pods. Those synthesized nodes report a fixed 16 CPU allocatable
 regardless of the real node's CPU count, which breaks core-based scaling.
-That same default also means the autoscaler's node count lags real fleet
-size. A node the physical cluster just added doesn't show up in the tenant
-cluster until a tenant pod actually lands on it.
+That same default also means the node count lags real fleet size, for both the
+built-in and an external autoscaler. A node the physical cluster just added
+doesn't show up in the tenant cluster until a tenant pod actually lands on it.
 
-On [private nodes](../worker-nodes/private-nodes/join.mdx), this caveat
-doesn't apply. Private-node kubelets register real Node objects directly,
+With built-in autoscaling on shared nodes, don't set `nodesPerReplica` to `1`
+unless `sync.fromHost.nodes` syncs all nodes. Each new CoreDNS pod can add a
+node to the count, so replicas can keep growing up to `maxReplicas`.
+
+On [private nodes](../worker-nodes/private-nodes/join.mdx), these caveats
+don't apply. Private-node kubelets register real Node objects directly,
 with real CPU capacity, so `coresPerReplica` can be an appropriate ratio and
 node discovery doesn't lag pod placement.
 
