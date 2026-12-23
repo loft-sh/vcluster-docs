@@ -5,7 +5,7 @@ import {useLocation} from '@docusaurus/router';
 import {useVersions} from '@docusaurus/plugin-content-docs/client';
 import DocsVersionDropdownNavbarItem from '@theme-original/NavbarItem/DocsVersionDropdownNavbarItem';
 import {
-  getDesktopVersions,
+  getArchivedDropdownItems,
   platformEOLVersions,
   platformHiddenVersions,
   vclusterEOLVersions,
@@ -92,14 +92,14 @@ export default function DocsSidebarControls({className}) {
       {activeSection === 'vcluster' && (
         <VersionSelector
           docsPluginId="vcluster"
-          dropdownItemsAfter={getDesktopVersions(vclusterEOLVersions)}
+          dropdownItemsAfter={getArchivedDropdownItems(vclusterEOLVersions)}
           hiddenVersions={vclusterHiddenVersions}
         />
       )}
       {(activeSection === 'platform' || activeSection === 'vmetal') && (
         <VersionSelector
           docsPluginId="platform"
-          dropdownItemsAfter={getDesktopVersions(platformEOLVersions)}
+          dropdownItemsAfter={getArchivedDropdownItems(platformEOLVersions)}
           hiddenVersions={platformHiddenVersions}
         />
       )}

@@ -83,7 +83,8 @@
 
 ### Configuration Files
 - `docusaurus.config.js`: Never empty arrays for `onlyIncludeVersions`
-- `src/theme/DocSidebar/Desktop/Content/index.js`: Empty dropdown in archive branch, populated in main
+- `src/components/DocsSidebarControls/index.js`: Empty dropdown in archive branch
+- `src/config/versionConfig.js`: Lists every archived version in main, for the dropdown and `/docs/archived-versions`
 
 ## Archive Branch vs Main Branch
 

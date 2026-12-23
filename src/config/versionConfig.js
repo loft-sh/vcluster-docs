@@ -2,7 +2,10 @@
  * Centralized version configuration for EOL/EOS versions.
  *
  * MAINTAINER NOTE: Update this file when archiving docs versions.
- * Both desktop sidebar and mobile TOC read from here.
+ * The version dropdowns (desktop and mobile) and the Archived versions page
+ * (docs/archived-versions.mdx) both read from here. List every archived version,
+ * with an (EOS) or (EOL) suffix. The dropdowns hide EOL versions; the page
+ * lists them all.
  *
  * Active versions are managed in docusaurus.config.js under each plugin's
  * `versions` and `onlyIncludeVersions` config.
@@ -59,3 +62,26 @@ export const platformEOLVersions = [
 // Desktop sidebar uses arrow suffix
 export const getDesktopVersions = (versions) =>
   versions.map(v => ({ ...v, label: `${v.label} ↗` }));
+
+// Dropdown entries for archived versions: the ones not yet EOL, then a link to
+// the page that lists every archived version.
+export const getArchivedDropdownItems = (versions) => [
+  ...getDesktopVersions(versions.filter((v) => !v.label.endsWith("(EOL)"))),
+  { to: "/archived-versions", label: "Archived versions" },
+];
+
+// Rows for the Archived versions page. A bad label or a version missing from
+// the lifecycle JSON throws, so it fails the build instead of leaving a gap.
+export const getArchivedRows = (versions, lifecycle) =>
+  versions.map(({ to, label }) => {
+    const match = label.match(/^v(\d+\.\d+) \((EOS|EOL)\)$/);
+    if (!match) {
+      throw new Error(`Archived version label "${label}" must look like "v0.35 (EOL)"`);
+    }
+    const [, version, status] = match;
+    const entry = lifecycle.versions.find((v) => v.version === `${version}.0`);
+    if (!entry) {
+      throw new Error(`Archived version v${version} has no entry in the ${lifecycle.product} lifecycle JSON`);
+    }
+    return { to, version: `v${version}`, status, eolDate: entry.eolDate };
+  });

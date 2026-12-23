@@ -151,9 +151,8 @@ alias rebuild="rm -rf .docusaurus build node_modules/.cache && npm run build"
 
 ## 5. Clean Up Version Dropdowns
 
-### Update `src/theme/DocSidebar/Desktop/Content/index.js`
-- [ ] Remove hardcoded legacy versions from `dropdownItemsAfter`
-- [ ] Set to empty array: `dropdownItemsAfter={[]}`
+### Update `src/components/DocsSidebarControls/index.js`
+- [ ] On the archive branch, set `dropdownItemsAfter={[]}` for both the vCluster and Platform selectors
 
 ## 6. Configure Netlify Deployment
 
@@ -174,15 +173,11 @@ alias rebuild="rm -rf .docusaurus build node_modules/.cache && npm run build"
 ## 8. Update Main Branch (After Branch is Deployed)
 
 On the main branch:
-- [ ] Add dropdown item in `src/theme/DocSidebar/Desktop/Content/index.js`:
+- [ ] Add the version to the top of `vclusterEOLVersions` or `platformEOLVersions` in `src/config/versionConfig.js`:
   ```javascript
-  dropdownItemsAfter={[
-    {
-      to: "https://vcluster-v0-22--vcluster-docs-site.netlify.app/vcluster",
-      label: "v0.22 (EOL)"
-    }
-  ]}
+  { to: "https://www.vcluster.com/docs/v0.XX", label: "v0.XX (EOS)" },
   ```
+  The label must end in `(EOS)` or `(EOL)`, with no arrow. The dropdown shows archived versions that aren't EOL yet, and `/docs/archived-versions` lists every archived version. The weekly label sync changes `(EOS)` to `(EOL)`.
 - [ ] Add a row to the "Removed vCluster versions — redirect to latest" block in this repo's `netlify.toml`:
   ```toml
   [[redirects]]

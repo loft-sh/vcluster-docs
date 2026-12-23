@@ -36,7 +36,7 @@ This checklist guides the process of preparing End-of-Life (EOL) documentation b
 - [ ] Do not block the archive in `robots.txt`. Crawlers must fetch a page to read its `noindex` signal.
 
 ### 4. Clean Version Dropdowns
-**File:** `src/theme/DocSidebar/Desktop/Content/index.js`
+**File:** `src/components/DocsSidebarControls/index.js`
 - [ ] Set `dropdownItemsAfter={[]}` for both vCluster and platform selectors
 - [ ] This removes all external version links from the dropdown
 
@@ -70,14 +70,12 @@ Common patterns to fix:
 - [ ] Remove the version from `onlyIncludeVersions` array
 - [ ] Remove the version configuration object from `versions`
 
-**File:** `src/theme/DocSidebar/Desktop/Content/index.js`
-- [ ] Add the EOL version to dropdown menu:
+**File:** `src/config/versionConfig.js`
+- [ ] Add the version to the top of `vclusterEOLVersions` or `platformEOLVersions`:
 ```javascript
-{
-  to: "https://www.vcluster.com/docs/v0.XX",
-  label: "v0.XX (EOL) ↗"
-}
+{ to: "https://www.vcluster.com/docs/v0.XX", label: "v0.XX (EOS)" },
 ```
+- [ ] The label must end in `(EOS)` or `(EOL)`, with no arrow. The dropdown shows archived versions that aren't EOL yet, and `/docs/archived-versions` lists every archived version. The weekly label sync changes `(EOS)` to `(EOL)`.
 
 **File:** `netlify.toml` (this repo — separate from the vcluster.com redirects in step 7)
 - [ ] Add a row to the "Removed vCluster versions — redirect to latest" block, in ascending version order:
