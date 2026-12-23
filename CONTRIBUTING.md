@@ -146,6 +146,12 @@ all have to follow it. The scripts in `hack/move-docs/` move the files, rewrite
 the links, and write the redirects. Their README lists what they don't catch
 and the checks to run before you push. Keep each move in its own PR.
 
+The version dropdown uses the same redirects to keep readers on the same page
+when they switch versions. If you split a page, or a redirect can't describe the
+move, add the page to `plugins/version-switch-map/overrides.json`. The key is the
+file path in the newer version and the value is the file path in the older one,
+both without the extension.
+
 ### Generated pages
 
 Some reference pages are generated from source on each release, so an edit to
