@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import Link from '@docusaurus/Link';
 import {useLocation} from '@docusaurus/router';
 import {useVersions} from '@docusaurus/plugin-content-docs/client';
-import DocsVersionDropdownNavbarItem from '@theme-original/NavbarItem/DocsVersionDropdownNavbarItem';
+import DocsVersionDropdown from '@site/src/components/DocsVersionDropdown';
 import {
   getArchivedDropdownItems,
   platformEOLVersions,
@@ -48,18 +48,15 @@ function getActiveSection(pathname) {
 }
 
 function VersionSelector({docsPluginId, dropdownItemsAfter, hiddenVersions = []}) {
-  const allVersions = useVersions(docsPluginId);
-  const visibleVersions = hiddenVersions.length > 0
-    ? allVersions.filter((version) => !hiddenVersions.includes(version.name)).map((version) => version.name)
-    : undefined;
+  const versions = useVersions(docsPluginId)
+    .filter((version) => !hiddenVersions.includes(version.name));
 
   return (
     <div className={styles.versionSelector}>
-      <DocsVersionDropdownNavbarItem
+      <DocsVersionDropdown
         docsPluginId={docsPluginId}
-        dropdownItemsBefore={[]}
         dropdownItemsAfter={dropdownItemsAfter}
-        versions={visibleVersions}
+        versions={versions}
       />
     </div>
   );

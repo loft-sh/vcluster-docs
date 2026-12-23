@@ -247,6 +247,9 @@ const config = {
     // its own `image:` frontmatter. Runs in postBuild on Netlify production
     // deploys only. See the plugin header.
     "./plugins/og-title-cards",
+    // Maps moved pages between docs versions for the version dropdown, from
+    // the redirects in netlify.toml.
+    "./plugins/version-switch-map",
     [
       "@signalwire/docusaurus-plugin-llms-txt",
       {
