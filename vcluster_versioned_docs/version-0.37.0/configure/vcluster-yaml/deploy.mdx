@@ -14,6 +14,39 @@ import DeployConfig from '../../_partials/config/deploy.mdx';
 
 vCluster supports addons that extend the capabilities of your tenant cluster. You can configure these addons during deployment to adjust networking, observability, and other features for your environment and requirements.
 
+### When vCluster applies add-ons {#add-on-lifecycle}
+
+vCluster applies the manifests of every enabled add-on each time a control plane pod starts and becomes the leader. This includes restarts, upgrades, and leader changes between replicas. Between those events, vCluster doesn't watch or reconcile the add-ons.
+
+Manual edits to an add-on therefore last only until the next restart or leader change. vCluster then resets every field that its manifests set. For example, a toleration you add to the Flannel DaemonSet with `kubectl edit` works at first, then disappears without a warning. Make the change in `vcluster.yaml` instead. If `vcluster.yaml` has no field for it, disable the add-on and manage the component yourself.
+
+### Disable an add-on on a running tenant cluster {#disable-running-add-on}
+
+When you set `enabled: false` for an add-on that's already deployed, vCluster stops applying it but doesn't delete it. The existing resources keep running until you remove them from the tenant cluster:
+
+| Add-on | What stays in the tenant cluster |
+|---|---|
+| Metrics Server | The `metrics-server` Deployment and Service in `kube-system`, the `v1beta1.metrics.k8s.io` APIService, and RBAC |
+| Flannel | The `kube-flannel` namespace with its DaemonSet, ConfigMap, and ServiceAccount, and the `flannel` ClusterRole and ClusterRoleBinding |
+| kube-proxy | The `kube-proxy` DaemonSet, ConfigMap, and ServiceAccount in `kube-system`, and RBAC |
+| MetalLB | The `metallb-system` namespace, the MetalLB CustomResourceDefinitions and webhook configuration, and RBAC |
+| Local Path Provisioner | The `local-path-storage` namespace, the `local-path` StorageClass, which is still marked as default, and RBAC |
+| KubeVirt CSI node plugin | The node plugin DaemonSet and its namespace, the `csi.kubevirt.io` CSIDriver, the StorageClass, and RBAC |
+
+To remove Flannel after you disable it, run these commands against the tenant cluster:
+
+:::warning Pod networking stops
+Removing Flannel interrupts pod networking until another CNI is running on every node. Plan a maintenance window, and restart existing pods after the new CNI is ready.
+:::
+
+```bash title="Remove Flannel resources"
+kubectl delete namespace kube-flannel
+kubectl delete clusterrolebinding flannel
+kubectl delete clusterrole flannel
+```
+
+Flannel also leaves `/etc/cni/net.d/10-flannel.conflist` on each node. Delete that file so the container runtime doesn't load it instead of your new CNI's configuration.
+
 ### Metrics server
 <TenancySupport privateNodes="true" hostNodes="true" />
 
@@ -40,6 +73,20 @@ deploy:
 :::note User-managed component
 When you disable Flannel, you are responsible for installing and operating a CNI in the tenant cluster. vCluster support does not cover the configuration or behavior of user-managed CNI installations.
 :::
+
+If Flannel is already running in the tenant cluster, disabling it doesn't remove it. See [Disable an add-on on a running tenant cluster](#disable-running-add-on).
+
+The Flannel DaemonSet tolerates every `NoSchedule` taint by default. To run it on nodes with other taints, such as `NoExecute`, add `tolerations`. vCluster adds them to the default toleration. This field requires vCluster v0.37.9 or later.
+
+```yaml title="Add tolerations to Flannel"
+deploy:
+  cni:
+    flannel:
+      tolerations:
+        - key: example.com/lock
+          operator: Exists
+          effect: NoExecute
+```
 
 ### Kube proxy
 <TenancySupport privateNodes="true" />
