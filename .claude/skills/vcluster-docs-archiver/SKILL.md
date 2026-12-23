@@ -39,8 +39,9 @@ Edit `docusaurus.config.js`:
 Edit `src/config/versionConfig.js`:
 - Empty both hidden arrays: `vclusterHiddenVersions = []`, `platformHiddenVersions = []`
 
-Edit `src/theme/DocSidebar/Desktop/Content/index.js`:
-- Set `dropdownItemsAfter={[]}` (empty dropdown)
+Edit `src/components/DocsSidebarControls/index.js`:
+- Set `dropdownItemsAfter={[]}` for both selectors (empty dropdown)
+- Keep the version arrays in `src/config/versionConfig.js`. The Archived versions page reads them.
 
 See `references/docusaurus-config.md` and `references/platform-archiving.md` (section 4b) for detailed configuration.
 
@@ -101,7 +102,9 @@ npm run build
 ```bash
 git checkout main
 
-# Update dropdown in src/theme/DocSidebar/Desktop/Content/index.js
+# Add the version to the EOL array in src/config/versionConfig.js, for example:
+#   { to: "https://www.vcluster.com/docs/v0.XX", label: "v0.XX (EOS)" },
+# The dropdown and /docs/archived-versions both read that array.
 # Remove version from docusaurus.config.js onlyIncludeVersions
 # Delete versioned folder: rm -rf vcluster_versioned_docs/version-0.22.0
 
@@ -177,10 +180,10 @@ We archived vCluster vX.XX documentation to standalone Netlify branch deploys.
 *What changed:*
 - vX.XX docs removed from main branch
 - Version now lives on its own branch (`vcluster-vX.XX`)
-- Added to EOL dropdown in version selector
+- Listed on the Archived versions page (and in the version selector until it reaches EOL)
 - Redirects ensure `vcluster.com/docs/vX.XX` still works
 
-*Impact:* None. Users accessing EOL docs via the dropdown or direct URLs will be redirected to the archived deployments. No action required.
+*Impact:* None. Users accessing archived docs from the Archived versions page, the dropdown, or direct URLs will be redirected to the archived deployments. No action required.
 ```
 
 ## Quick Reference
@@ -223,5 +226,6 @@ Archive Complete! Final steps:
 □ 6. Verify production
    - Check vcluster.com/docs/vX.XX redirects correctly
    - Check vcluster.com/docs/vcluster/X.Y.Z/* (long-form URL) redirects to latest
-   - Check dropdown shows new EOL version
+   - Check /docs/archived-versions lists the new version
+   - Check the dropdown shows it only if it is not EOL yet
 ```

@@ -95,13 +95,9 @@ docs: {
 
 ### 4. Update Version Dropdown
 
-**File**: `src/theme/DocSidebar/Desktop/Content/index.js`
+**File**: `src/components/DocsSidebarControls/index.js`
 
-Set BOTH dropdowns to empty (archive branch has no version selector):
-```javascript
-{shouldShowVClusterVersioning && <VersionSelector docsPluginId={"vcluster"} dropdownItemsAfter={[]} />}
-{shouldShowPlatformVersioning && <VersionSelector docsPluginId={"platform"} dropdownItemsAfter={[]} />}
-```
+On the archive branch, set `dropdownItemsAfter={[]}` for both the vCluster and Platform selectors.
 
 ### 4b. Archive-Specific Config Settings
 
@@ -240,19 +236,16 @@ git checkout main
 # 1. Update docusaurus.config.js
 # Remove Platform 4.2 from onlyIncludeVersions (keep version definition)
 
-# 2. Update dropdown
-# File: src/theme/DocSidebar/Desktop/Content/index.js
-# Add to dropdownItemsAfter:
-{
-  to: "https://www.vcluster.com/docs/v4.2",
-  label: "v4.2 (EOS) ↗"  # EOS not EOL!
-}
+# 2. Add the version to platformEOLVersions
+# File: src/config/versionConfig.js
+{ to: "https://www.vcluster.com/docs/v4.2", label: "v4.2 (EOS)" },
+# The dropdown and /docs/archived-versions both read this array.
 
 # 3. Delete archived folder
 rm -rf platform_versioned_docs/version-4.2.0
 
 # 4. Stage changes (DO NOT COMMIT)
-git add docusaurus.config.js src/theme/DocSidebar/Desktop/Content/index.js platform_versioned_docs/
+git add docusaurus.config.js src/config/versionConfig.js platform_versioned_docs/
 git status  # Show user what will be committed
 ```
 

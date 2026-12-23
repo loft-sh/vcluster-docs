@@ -7,7 +7,8 @@ When archiving vCluster or Platform versions, you must configure three Docusauru
 ## File Locations
 
 - **Main config**: `docusaurus.config.js`
-- **Dropdown**: `src/theme/DocSidebar/Desktop/Content/index.js`
+- **Dropdown component**: `src/components/DocsSidebarControls/index.js`
+- **Archived version list**: `src/config/versionConfig.js`
 
 ## Configuration Patterns
 
@@ -152,71 +153,19 @@ presets: [
 
 ## Dropdown Configuration
 
-**File**: `src/theme/DocSidebar/Desktop/Content/index.js`
-
 ### Archive Branch (Empty Dropdown)
 
-Archive branches should have empty version dropdowns:
-
-```javascript
-export default function ContentWrapper(props) {
-  const {pathname} = useLocation();
-  const shouldShowVClusterVersioning = pathname.startsWith('/docs/vcluster');
-  const shouldShowPlatformVersioning = pathname.startsWith('/docs/platform');
-
-  return (
-    <>
-      {shouldShowVClusterVersioning && <VersionSelector
-        docsPluginId={"vcluster"}
-        dropdownItemsAfter={[]}
-      />}
-
-      {shouldShowPlatformVersioning && <VersionSelector
-        docsPluginId={"platform"}
-        dropdownItemsAfter={[]}
-      />}
-
-      <Content {...props} />
-    </>
-  );
-}
-```
+In `src/components/DocsSidebarControls/index.js`, set `dropdownItemsAfter={[]}` for both the vCluster and Platform selectors.
 
 ### Main Branch (With EOL/EOS Links)
 
-Main branch adds archived versions to dropdown:
+In `src/config/versionConfig.js`, add the version to the top of `vclusterEOLVersions` or `platformEOLVersions`:
 
-**For vCluster**:
 ```javascript
-{shouldShowVClusterVersioning && <VersionSelector docsPluginId={"vcluster"} dropdownItemsAfter={[
-  {
-    to: "https://www.vcluster.com/docs/v0.24",
-    label: "v0.24 (EOL) ↗"
-  },
-  {
-    to: "https://www.vcluster.com/docs/v0.23",
-    label: "v0.23 (EOL) ↗"
-  },
-  {
-    to: "https://www.vcluster.com/docs/v0.22",
-    label: "v0.22 (EOL) ↗"  // Newly archived
-  },
-]} />}
+{ to: "https://www.vcluster.com/docs/v0.XX", label: "v0.XX (EOS)" },
 ```
 
-**For Platform**:
-```javascript
-{shouldShowPlatformVersioning && <VersionSelector docsPluginId={"platform"} dropdownItemsAfter={[
-  {
-    to: "https://www.vcluster.com/docs/v4.2",
-    label: "v4.2 (EOS) ↗"  // EOS not EOL!
-  },
-  {
-    to: "https://loft.sh/docs/getting-started/install",
-    label: "v3.4 (EOL) ↗"
-  }
-]} />}
-```
+The label must end in `(EOS)` or `(EOL)`, with no arrow. The dropdown shows archived versions that aren't EOL yet, and `/docs/archived-versions` lists every archived version. The weekly label sync changes `(EOS)` to `(EOL)`.
 
 ## Common Configuration Mistakes
 
