@@ -45,7 +45,7 @@ three. Exhausted limits and API errors fail the job. No match skips the event.
 
 | Stage | Trigger and reads | Effect and output | Skip or failure |
 | --- | --- | --- | --- |
-| Signal | PR opened, edited, labeled, closed, reopened, or synchronized | No-op with no permissions or secrets | GitHub may require fork approval. Conflicted PRs cannot signal until GitHub can run the workflow. |
+| Signal | PR opened, edited, labeled, closed, reopened, synchronized, or marked ready for review | No-op with no permissions or secrets | GitHub may require fork approval. Conflicted PRs cannot signal until GitHub can run the workflow. |
 | Resolution | Completed signal; repository, run attempt, workflow, commit associations, PRs listed by head owner and branch, and current PR from the API | Validated PR identity and current state | Stale or ambiguous identity skips. API errors and exhausted limits fail the job. |
 | Ports | Validated merged PR and current labels | Existing backport and forwardport actions create target PRs | Close signals process current labels; label signals process only the matching current label. Replayed or forged signals can still repeat work. A checkout, resolver, or backport failure reaches the existing backport alert. |
 | Linear links | Validated PR targeting main | The trusted commenter adds missing Linear links | Dependabot is excluded. All comment pages are checked before any link is added. |
