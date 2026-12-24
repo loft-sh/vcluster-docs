@@ -85,7 +85,7 @@ See [Give tenants S3 access to their storage](../../vmetal/storage/set-up-s3-obj
 These keep one tenant's storage away from another's:
 
 - **A separate WEKA tenant.** Each tenant's credentials work only inside its own WEKA tenant. WEKA refuses to mount a tenant's filesystem, or to act on it through its API, without that tenant's credentials. On the data path, that credential is the only boundary between tenants. See [Isolation limits in this release](#isolation-limits-in-this-release).
-- **Admin-only writes.** Only platform admins create, change, or delete storage. Tenants don't see storage profiles or accounts. Cluster agents and credentials that belong to no user or team can't read storage resources.
+- **Admin-only writes.** Only platform admins create, change, or delete storage. Tenants don't see storage profiles or accounts. Cluster agents and credentials that belong to no user or team can't read storage resources, unless the platform's Helm values [list a control plane identity as exempt](../../vmetal/storage/troubleshoot-storage.mdx#control-plane-tooling-gets-a-403).
 - **No view of other tenants' volumes.** A tenant reads only its own volumes, with their size, phase, capacity, and encryption. A tenant's view of its volumes names no vendor, connector, or account, and another tenant's volume reads the same as one that doesn't exist.
 
 A volume can also ask for encryption at rest when it's created.
@@ -99,6 +99,7 @@ If WEKA's encryption state differs from what the volume asked for, such as on an
 - **Shared within a tenant.** Every project, cluster, and instance in a tenant shares its WEKA credentials. Any of them can reach every volume the tenant holds on that WEKA system, whether it's attached or not.
 - **No storage network isolation.** The platform creates WEKA tenants with network-based mount enforcement off, so a tenant's WEKA credential is the only boundary on the data path. Keep the storage network trusted, or segment it outside the platform. On instances, the WEKA agent installs from the WEKA backend over plain HTTP, as WEKA's own procedure does.
 - **Broad cluster credentials.** The WEKA credential in a tenant's cluster can create and delete filesystems inside that tenant's own WEKA tenant. Give cluster admin access only to users you'd trust with all of the tenant's WEKA data.
+- **Credentials on released instances.** An instance that mounts a volume keeps the tenant's WEKA mount credential on disk, and the platform doesn't wipe a released machine. Before you offer instance mounts to more than one tenant, confirm that your node provider wipes machines when they're released.
 - **Credentials in user data.** The password an instance mounts with, and the S3 keys of volumes with S3 access, travel in its user data. Limit who can read instance user data on the node provider, and treat it as a secret.
 - **One set of S3 keys per tenant.** A tenant's S3 keys reach every bucket the tenant holds on the WEKA system. Anyone in the tenant who can read one volume's keys can use all of its buckets.
 - **No credential rotation.** Credentials stay the same after a detach, or after a tenant loses its grant, so a copy keeps working inside that tenant's own WEKA tenant. To cut off a tenant completely, delete its volumes and then its storage account with `deletionPolicy: Delete`, which removes its WEKA users. That deletes the tenant's data.
@@ -115,9 +116,12 @@ If WEKA's encryption state differs from what the volume asked for, such as on an
 **Tenant nodes and instances**
 
 - Network access to WEKA's data network, and to the endpoints the WEKA client uses to install and log in.
-- A kernel that WEKA publishes client drivers for, hugepages for the WEKA client, and Secure Boot turned off.
-- A data NIC for the WEKA client. Without one, the client runs over UDP.
+- The distribution's generic kernel, pinned to a release WEKA publishes prebuilt client drivers for. WEKA publishes drivers for only some kernel releases, and cloud vendor kernels usually have none. Nodes download the drivers from `https://drivers.weka.io` by default.
+- On cluster nodes, 2 MiB hugepages for the WEKA client before storage attaches. The client needs about 1.5 GiB of them with one core, and 6 GiB (3,072 pages) with two. For other core counts, check the `hugepages-2Mi` request on the WEKA client pod.
+- Secure Boot turned off.
+- A data NIC for the WEKA client. Without one, the client runs over UDP. For DPDK, the data port can't be a member of a Linux LACP bond. BlueField-3 cards work for DPDK in NIC mode. In DPU mode, run the client in UDP mode. See [Put the WEKA client on a storage network](../../vmetal/storage/set-up-weka-storage.mdx#put-the-weka-client-on-a-storage-network).
 - On cluster nodes, the `weka.io/supports-clients=true` label, or the node selector you set on the connector.
+- For instance mounts offered to more than one tenant, a node provider that wipes machines when they're released. See [Isolation limits in this release](#isolation-limits-in-this-release).
 
 **Platform**
 
@@ -135,6 +139,7 @@ These limits apply in this release:
 - **No S3 settings in clusters.** Tenants read the endpoint, bucket, and keys through the API or UI. Instances get them at first boot only.
 - **No bucket quota of its own.** The volume's filesystem capacity limits the bucket.
 - **No data services.** Snapshots, clones, and replication aren't available through the platform.
+- **No instance mounts through the external platform provider.** The platform rejects storage mounts on an instance of the [external platform provider](../../vmetal/drivers/bare-metal/external-platform.mdx), because its user data goes to the other platform. Clusters on that provider attach storage as usual.
 - **Manual WEKA upgrades.** The client image set on the connector must match the WEKA version.
 
 ## Next steps

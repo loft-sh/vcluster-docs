@@ -7,6 +7,7 @@ description: Diagnose a storage connector that doesn't connect, a volume that do
 
 import InterpolatedCodeBlock from '@site/src/components/InterpolatedCodeBlock';
 import PageVariables from '@site/src/components/PageVariables';
+import Button from '@site/src/components/Button';
 
 :::warning Alpha
 WEKA and VAST storage are alpha features in vCluster Platform v5.1. Their resources, fields, and behavior can change before general availability.
@@ -19,6 +20,7 @@ Start with the resource that shows the symptom:
 - **A volume stays `Pending` or turns `Failed`.** Check the volume's `status.reason`. See [A volume isn't `Available`](#a-volume-isnt-available).
 - **A cluster has no StorageClass for a volume, or claims stay `Pending`.** Check the cluster's `StorageAttached` condition. See [Cluster storage doesn't attach](#cluster-storage-doesnt-attach).
 - **A volume has no S3 bucket, or its keys can't be read.** Check the volume's `ObjectReady` condition. See [S3 access isn't ready](#s3-access-isnt-ready).
+- **A tool on the control plane cluster gets `403 Forbidden` on storage resources.** See [Control plane tooling gets a 403](#control-plane-tooling-gets-a-403).
 
 Run the `kubectl` commands on this page as a platform admin, against the platform's management API.
 To get a kubeconfig for it, run `vcluster platform connect management --print`.
@@ -45,11 +47,32 @@ Read the connector's `Connected` condition:
 | Reason | What to do |
 | --- | --- |
 | `Unreachable` | The storage system didn't answer. Check that the platform reaches the management endpoints on the connector. |
-| `Refused` | The storage system rejected the login. Update the connector's username and password. After a refusal, the platform doesn't log in again until the connector is saved, so a storage system that locks accounts after failed logins sees one attempt per save. To retry with the same credentials, save the connector unchanged. |
+| `Refused` | The storage system rejected the login. Check the connector's username and password. See [A connector's login is rejected](#a-connectors-login-is-rejected). |
 
 On a VAST connector, the `VIPCapacity` condition reports how much of the VIP range is left once a storage account uses the connector.
 When it's `False` with the reason `VIPRangeExhausted`, no new tenant's VIP pool fits.
 Widen `vipRange`, or lower `vipsPerPool` for new pools.
+
+### A connector's login is rejected
+
+After the storage system rejects a connector's login, the platform stops logging in with that connector.
+That way, a wrong password can't lock out the storage system's admin user.
+It tries again only after an update to the connector, or a platform restart.
+
+While a connector's login works, the platform checks it again about every five minutes.
+After the credentials stop working, the connector can stay `Connected` until the next check.
+
+While the login is rejected, storage on the connector keeps its state:
+
+- An `Available` volume stays `Available` and keeps working. Its `Synced` condition is `False` with the reason `LoginRefused`, and nothing on the storage system changes until the login works.
+- A tenant's storage account turns `Failed` with the reason `LoginRefused`. A new volume for that tenant fails with the same reason.
+
+To recover, fix the credentials, then update the connector:
+
+- **The password on the connector is wrong.** Update the connector with the right username and password.
+- **You fixed the password on the storage system.** Update the connector anyway. In the platform UI, <Button>Save</Button> stays disabled until a field changes, so edit a field such as the description. Through the API, any update counts, but `kubectl apply` of an unchanged manifest sends no update.
+
+Each update allows one new login attempt, and the connector's storage accounts and volumes recover at once.
 
 ## A volume isn't `Available`
 
@@ -69,6 +92,7 @@ A tenant that reads its volume sees a neutral reason instead, such as `Provision
 | `WaitingForStorageAccount` | `Pending` | Wait for the tenant's storage account to become ready. If the account fails, a new volume fails with it and takes the account's reason, and its message starts with `storage account <name> failed:`. Fix the cause the account's `status.reason` names. A volume that already exists on the storage system keeps its phase. |
 | `WaitingForQuota` | `Pending` | Wait for the tenant's quota on the storage system to cover the new volume. A volume that grows stays `Available` while it waits, and its `Synced` condition shows this reason instead. |
 | `QuotaRefused` | `Failed` | The storage system refused the quota a new volume needs, often because it's larger than the free capacity. Read `status.message` for the storage system's answer. The platform retries, and retries at once after you change the volume. |
+| `LoginRefused` | `Failed` | The storage system rejected the connector's login. See [A connector's login is rejected](#a-connectors-login-is-rejected). |
 | `ConnectorUnusable` | `Pending` | Grant the tenant use of the connector again. |
 | `KMSNotConfigured` | `Failed` | The volume asks for encryption at rest, and the storage system has no external key manager. Connect one, or create the volume without encryption. On VAST, turn on encryption for the cluster with an external key manager. |
 | `KMSNotReady` | `Pending` | VAST only. The tenant's encryption group isn't active, such as after its key was revoked. The volume is created once VAST reports the group active. |
@@ -103,12 +127,49 @@ When the command succeeds but the cluster doesn't get its storage, read the clus
 | `ConnectorUnusable` | The tenant may no longer use an attached volume's connector. The cluster keeps the volume. Grant the tenant use of the connector again. |
 | `CredentialsMissing` | The tenant's credentials on the storage system don't exist yet. It clears once the tenant's storage account is ready. |
 | `DeployConflict` | The cluster's template already deploys the storage driver, the WEKA operator or vast-csi. Remove it from the template. |
-| `ClientProgressing` | WEKA only. The WEKA client is starting. It clears on its own. |
+| `ClientProgressing` | WEKA only. The WEKA client is starting. The first attach on a new node can take about ten minutes, most of it pulling the client image. If it lasts longer, see [The WEKA client doesn't start](#the-weka-client-doesnt-start). |
 | `ClientNoNodes` | WEKA only. Label the nodes that run the WEKA client `weka.io/supports-clients=true`, or match the connector's node selector. |
-| `ClientNoDriver` | WEKA only. The WEKA client is still fetching or building its kernel driver on a node. This normally clears within a few minutes. If it persists, check the Warning events on the connector's Secret for details, then use a kernel WEKA publishes drivers for, or set `client.driversBuildId` on the connector. |
+| `ClientNoDriver` | WEKA only. The WEKA client waits for its kernel driver on a node. This normally clears within a few minutes. If it lasts longer, see [The WEKA client waits for its kernel driver](#the-weka-client-waits-for-its-kernel-driver). |
 
 `StorageAttached` can also be `True` with the reason `NoDefaultStorageClass`.
 On WEKA, that means the first volume's filesystem requires a mount token, so the cluster has no default StorageClass, and claims must name `<volume>.filesystem`.
+
+### The WEKA client waits for its kernel driver
+
+The WEKA client needs a prebuilt kernel driver for each node's OS and kernel.
+For the kernels WEKA publishes drivers for, see the [WEKA requirements](../../integrations/storage/weka.mdx#requirements).
+
+While the client waits, the platform records a Warning event with the action `AttachStorage` on the connector's Secret in the platform namespace.
+To read it, list the Warning events in the platform's namespace on the control plane cluster, not through the management API:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'kubectl get events -n [[VAR:PLATFORM_NAMESPACE:vcluster-platform]] --field-selector type=Warning \\\n' +
+    '  | grep ClientNoDriver'}
+/>
+
+| Event reason | What to do |
+| --- | --- |
+| `ClientNoDriverBuildIDUnset` | No drivers build ID is set on the connector. Ubuntu 24.04 doesn't need one, and Ubuntu 22.04 worked without one on the 6.8 HWE kernel. On other systems, set `client.driversBuildId` on the connector for the node OS, such as `ubuntu26.04` or `rocky9`. On Ubuntu 24.04, this event can show briefly during a normal driver load, and needs no action if the attach completes. |
+| `ClientNoDriverBuildIDSet` | Check that the build ID matches the node OS, and that the nodes reach the drivers distribution service, `https://drivers.weka.io` unless `client.driversDistService` names another. |
+
+A waiting cluster picks up a connector change by itself, so you don't need to attach the storage again.
+
+### The WEKA client doesn't start
+
+When `ClientProgressing` lasts more than about ten minutes, connect to the cluster and check the WEKA client pods:
+
+<InterpolatedCodeBlock
+  language="bash"
+  code={'vcluster platform connect vcluster [[GLOBAL:CLUSTER]] --project [[GLOBAL:PROJECT]]\n' +
+    'kubectl get pods -A | grep -i weka'}
+/>
+
+| Symptom | Cause and fix |
+| --- | --- |
+| The client pod stays `Pending` with `Insufficient hugepages-2Mi`. | The node has no 2 MiB hugepages, or too few for the client's cores. Set `vm.nr_hugepages` on the node persistently, then restart the kubelet so it reports them. See the [WEKA requirements](../../integrations/storage/weka.mdx#requirements). |
+| The client container restarts with `NoValidNetworkDevicesFound ... failed validation`. | WEKA rejected the data NIC for DPDK. A port that's a member of a Linux LACP bond fails this way. Name a port outside the bond, or a VLAN interface of one, as `client.dataInterface`, or run the client in UDP mode. See [Put the WEKA client on a storage network](./set-up-weka-storage.mdx#put-the-weka-client-on-a-storage-network). |
+| The client container's log, or its `WekaContainer` status, shows `Host is configured with highly available Ethernet networking flag so it requires at least 2 network devices but there are 1`. | The client's management address selector matches two addresses on the node, which puts the client into high availability mode. In `client.overrides`, set `network.managementIpsSelectors` to a subnet that matches one address on each node, or give the node one address on the storage subnet. See [Put the WEKA client on a storage network](./set-up-weka-storage.mdx#put-the-weka-client-on-a-storage-network). |
 
 ## S3 access isn't ready
 
@@ -131,6 +192,40 @@ Tenants see the bucket only while the condition is `True`.
 | `ObjectUnsupported` | The storage system can't serve a bucket for this volume, such as a VAST volume imported from an existing view. Read the message for the cause. |
 | `ObjectRemovalRefused` | VAST only. The volume no longer offers S3, but its bucket still holds objects, so VAST keeps serving it. Empty the bucket. |
 | `ObjectProvisioningFailed` | Read the message for the storage system's answer. A WEKA bucket with the volume's name on another filesystem also fails here. Unlink that bucket on WEKA. If the tenant's storage account couldn't create the S3 user, its `ObjectIdentity` condition has the cause. |
+
+## Control plane tooling gets a 403
+
+The management API denies every request on `storagevolumes`, `storageprofiles`, and `storageaccounts` from an identity that belongs to no user, team, or tenant.
+Service accounts on the control plane cluster are the common case.
+The response is `403 Forbidden`, with a message such as `storagevolumes are served only to a tenant or an operator`.
+
+A GitOps controller or backup tool on the control plane cluster that lists every resource type fails on these.
+For example, an Argo CD that manages its own cluster, `in-cluster`, fails its whole cluster cache.
+
+If the tool doesn't need storage resources, fix it in the tool.
+For Argo CD, set `resource.respectRBAC: normal` in its `argocd-cm` ConfigMap, or add the three kinds to `resource.exclusions`.
+
+If the tool must read or change storage resources, list its identity in the platform's `LOFT_SYSTEM_IDENTITIES` environment variable.
+Set it through the `env` value of the platform's Helm chart:
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="values.yaml"
+  code={'env:\n' +
+    '  LOFT_SYSTEM_IDENTITIES: [[VAR:SYSTEM_IDENTITIES:system:serviceaccount:argocd:argocd-application-controller]]'}
+/>
+
+The value is a comma-separated list of user names or groups, each matched exactly against the caller's name and groups.
+The platform ignores `system:authenticated`, `system:unauthenticated`, `system:serviceaccounts`, and any entry that starts with `loft:`, and logs each one.
+The platform reads the list only at startup, so a change takes effect when the platform restarts.
+
+The list only removes the 403. It grants no permission and adds no read-only limit, so the identity's RBAC on the control plane cluster decides what it gets:
+
+- With `list` and `watch` only, it gets empty lists. That's enough for a cluster cache such as Argo CD's.
+- With `get`, it reads every tenant's storage volumes, as a tenant sees them, and full storage profiles and storage accounts.
+- With write verbs, it can change all three kinds.
+
+Grant only the verbs the tool needs.
 
 ## Related resources
 

@@ -94,7 +94,11 @@ It holds WEKA's management endpoints and the ClusterAdmin credential, which the 
     '        image: quay.io/weka.io/weka-in-container:[[VAR:WEKA_VERSION:5.1.34]]\n' +
     '        # The NIC the client uses for data. Without dataInterface or dataSubnet,\n' +
     '        # the client runs over UDP on the node\'s primary NIC.\n' +
-    '        dataInterface: [[VAR:DATA_INTERFACE:ens5]]'}
+    '        dataInterface: [[VAR:DATA_INTERFACE:ens5]]\n' +
+    '        # The OS the kernel drivers are published for, such as ubuntu26.04\n' +
+    '        # or rocky9. Ubuntu 24.04 doesn\'t need one, and 22.04 worked without\n' +
+    '        # one on the 6.8 HWE kernel.\n' +
+    '        # driversBuildId: ubuntu26.04'}
 />
 
 ```bash
@@ -102,11 +106,14 @@ kubectl apply -f weka-connector.yaml
 ```
 
 The `client` section can also set a node selector, which replaces the default `weka.io/supports-clients=true` label.
+Before you choose between DPDK on `dataInterface` and UDP, see [Put the WEKA client on a storage network](#put-the-weka-client-on-a-storage-network).
+
 A change to the `client` section creates a new WEKA client on every cluster that attaches storage from this connector.
 Running pods keep their mounts while the client changes.
 On each node, the new client takes over once the workloads that use the volume stop.
 Check that your nodes can host the new client settings first, such as enough hugepages for its cores.
 A setting a node can't host leaves it without a client, and new mounts fail until you revert the change.
+A wrong `driversBuildId` doesn't show on a node whose drivers are already loaded, only the next time it loads them, such as after a reboot.
 
 You can't change the provider after you create the connector.
 You can't change the tenant prefix while any storage account uses the connector.
@@ -124,6 +131,35 @@ When it prints `False`, the condition's reason is `Unreachable` when WEKA didn't
 
 You can also create the connector in the platform UI.
 Go to <NavStep>Secrets & Credentials > Connectors</NavStep>, click the <Label>Storage Providers</Label> tab if it's shown, and click <Button>Connect Storage</Button>.
+
+### Put the WEKA client on a storage network
+
+Follow this section if your nodes reach WEKA over a storage network that's separate from their management network.
+
+**DPDK.** Name the storage port in `dataInterface`, as in the connector above.
+A VLAN interface of the port works, such as `ens5.501`.
+WEKA rejects a port that's a member of a Linux LACP bond, so use UDP mode if your storage NICs are bonded.
+
+**UDP mode.** Without a data NIC, the client registers with the node's default route address, which is the management address on these hosts.
+To keep it on the storage network, set `udpMode` and select the storage subnet in the client's `overrides`.
+The platform merges `overrides` into the WEKA client it renders:
+
+<InterpolatedCodeBlock
+  language="yaml"
+  title="weka-connector.yaml"
+  code={'      client:\n' +
+    '        udpMode: true\n' +
+    '        overrides: |\n' +
+    '          network:\n' +
+    '            managementIpsSelectors:\n' +
+    '            - subnet: [[VAR:STORAGE_SUBNET:10.0.1.0/24]]'}
+/>
+
+**One management address per node.** Unless you want high availability, use a subnet in `managementIpsSelectors` that matches exactly one address on each node.
+The simplest way is to give each client node one address on the storage subnet.
+A selector that matches two addresses puts the client into WEKA's high availability mode.
+That mode needs two network devices, so a client with one data NIC fails to start.
+In UDP mode, you can match two addresses on purpose to get high availability.
 
 ## 2. Let the tenant use the connector
 
