@@ -7,9 +7,9 @@ require (
 	github.com/ghodss/yaml v1.0.0
 	github.com/invopop/jsonschema v0.12.1-0.20240219232115-a4467074499d
 	github.com/loft-sh/external-types v0.1.0-alpha.2.0.20260409132559-a38365a8cbf2
-	k8s.io/api v0.36.0
-	k8s.io/apimachinery v0.36.0
-	sigs.k8s.io/controller-runtime v0.23.1-0.20260424122448-c8b4b9d61fbd
+	k8s.io/api v0.38.0
+	k8s.io/apimachinery v0.38.0
+	sigs.k8s.io/controller-runtime v0.25.3
 )
 
 require go.opentelemetry.io/otel/log v1.47.0 // indirect
